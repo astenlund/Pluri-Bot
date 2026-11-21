@@ -16,6 +16,7 @@ Delivers the slice "Composable AI bootstrap builder: Repository home" (feature r
 - The new line resets: the engine and the DLSS mission both start at 1, so the first package is expected to be v1-1, and no package is published to the gist again. The author is the only known user, holds no copy with an edited mission, and switches each copy by hand to the first new-line release that passes its readback and live check, normally v1-1 (2026-11-21).
 - v1 starts with a fresh trust store and reads none of the legacy trust records (2026-11-21).
 - The v1 engine reads no legacy-format package: it refuses one as a legacy package that must be replaced by hand, so the suite cases that read the legacy v22 and v49 fixtures retire or become refusal cases, each with its reason recorded (2026-11-21).
+- The environment variables a user sets to choose the host and each host's model and effort are read only under their new `PLURI_BOT_` names from v1-1, with no fallback to the `DLSS5_` names, and the release notes list the renamed variables (2026-11-22).
 - A release workflow leaves a draft, which is published only when the user approves; a published release is never deleted, and a bad one is superseded by a later one (2026-11-21).
 - A user can still change the engine locally without waiting for a release, and a newer release is then offered through Take or Keep (2026-11-21).
 
@@ -163,7 +164,7 @@ The release procedure in DLSS5-Bot's `AGENTS.md` replaces the gist write with th
 
 ### Release notes
 
-The what's-changed box for the first new-line release, normally v1-1, says that the tool is now DLSS5-Bot, built on the Pluri-Bot engine, with its file named `DLSS5-Bot.cmd` and its state in `%LOCALAPPDATA%\Pluri-Bot`; that a new version line starts, numbered as a pair of engine and mission versions, with a prime marking an edited mission or an engine that is not a release's; that updates now come from the DLSS5-Bot releases on GitHub; and that an approved local engine change no longer bumps the version and is offered each newer release through Take or Keep. Updating is otherwise unchanged: an unedited copy takes each release as before, and an edited copy keeps being offered a changed release mission through Merge, Take or Keep.
+The what's-changed box for the first new-line release, normally v1-1, says that the tool is now DLSS5-Bot, built on the Pluri-Bot engine, with its file named `DLSS5-Bot.cmd` and its state in `%LOCALAPPDATA%\Pluri-Bot`; that the environment variables choosing the host, model and effort are now named `PLURI_BOT_*`, listing each; that a new version line starts, numbered as a pair of engine and mission versions, with a prime marking an edited mission or an engine that is not a release's; that updates now come from the DLSS5-Bot releases on GitHub; and that an approved local engine change no longer bumps the version and is offered each newer release through Take or Keep. Updating is otherwise unchanged: an unedited copy takes each release as before, and an edited copy keeps being offered a changed release mission through Merge, Take or Keep.
 
 ### Step 2 acceptance
 
