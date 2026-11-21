@@ -12,7 +12,7 @@ When neither Claude Code nor Codex CLI is installed, offer to install one instea
 
 ## Open questions
 
-- Whether the offer also applies when an explicitly requested host (`--host` or `DLSS5_AGENT_HOST`) is missing, which currently fails with its own error.
+- Whether the offer also applies when an explicitly requested host (`--host` or `PLURI_BOT_AGENT_HOST`) is missing, which currently fails with its own error.
 - Which login flows each host offers that can be completed on another device (a device-code flow, or an OAuth link whose callback does not need the local browser), and how the launcher obtains the link or code to render (live-claim: provisional; check each host's current CLI before design).
 - How the QR code is rendered in the console (an embedded encoder in the engine, mindful of the published file's 1 MB limit, and block characters the classic Windows Console Host displays), and what the user sees when the console is too small.
 - The risk of a remotely completed login: the sender's account and its credentials end up on a machine they do not control, so what the launcher warns about, and whether removal at session end is offered more strongly in that case.

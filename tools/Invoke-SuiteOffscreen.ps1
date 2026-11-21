@@ -14,7 +14,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
-public static class Dlss5OffscreenDesktop
+public static class PluriBotOffscreenDesktop
 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct StartupInfo
@@ -165,7 +165,7 @@ $conhost = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
 $recordPath = Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER\test-runs\console-delegation-restore.json'
 
 # Each delegation setting's current value, null where it is absent. A missing key confirms absence; any other read failure confirms nothing and stops the caller.
-function Get-Dlss5ConsoleDelegation {
+function Get-PluriBotConsoleDelegation {
     try { $properties = Get-ItemProperty -LiteralPath $delegationKey -ErrorAction Stop }
     catch [Management.Automation.ItemNotFoundException] { $properties = $null }
     $values = @{}
@@ -176,14 +176,14 @@ function Get-Dlss5ConsoleDelegation {
 }
 
 # Written beside the record and moved into place, so a process dying during the write leaves a stray temporary file that nothing reads, never a truncated record.
-function Write-Dlss5ConsoleDelegationRecord {
+function Write-PluriBotConsoleDelegationRecord {
     param([Parameter(Mandatory)][hashtable]$Values)
     $temporary = "$recordPath.tmp"
     [IO.File]::WriteAllText($temporary, ($Values | ConvertTo-Json))
     [IO.File]::Move($temporary, $recordPath, $true)
 }
 
-function Restore-Dlss5ConsoleDelegation {
+function Restore-PluriBotConsoleDelegation {
     $record = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json -AsHashtable
     # A record that does not state both values cannot say what to restore, so it and the current settings are left alone.
     if ($record -isnot [Collections.IDictionary]) { throw "The console host record at $recordPath is damaged; it and the current settings are left alone." }
@@ -196,7 +196,7 @@ function Restore-Dlss5ConsoleDelegation {
         else { Set-ItemProperty -LiteralPath $delegationKey -Name $name -Value $value }
     }
     # The removal above hides its errors, and the record is the only way back, so it goes only once every value is confirmed restored.
-    $restored = Get-Dlss5ConsoleDelegation
+    $restored = Get-PluriBotConsoleDelegation
     foreach ($name in $delegationNames) {
         if ($restored[$name] -cne $record[$name]) { throw "The console host setting $name was not restored; the record stays at $recordPath." }
     }
@@ -213,7 +213,7 @@ if (-not $owned) { throw 'Another suite run is live; wait for it to finish. Neve
 try {
 if (Test-Path -LiteralPath $recordPath) {
     Write-Warning 'Restoring console delegation left behind by an earlier suite run.'
-    Restore-Dlss5ConsoleDelegation
+    Restore-PluriBotConsoleDelegation
 }
 if ($RestoreOnly) {
     'console delegation restored or already clean'
@@ -221,9 +221,9 @@ if ($RestoreOnly) {
 }
 if ([string]::IsNullOrWhiteSpace($UpdaterPath) -or [string]::IsNullOrWhiteSpace($OutputPath)) { throw 'UpdaterPath and OutputPath are required unless -RestoreOnly is given.' }
 
-$current = Get-Dlss5ConsoleDelegation
+$current = Get-PluriBotConsoleDelegation
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $recordPath) | Out-Null
-Write-Dlss5ConsoleDelegationRecord $current
+Write-PluriBotConsoleDelegationRecord $current
 if (-not (Test-Path -LiteralPath $delegationKey)) { New-Item -Path $delegationKey -Force | Out-Null }
 
 try {
@@ -233,10 +233,10 @@ try {
     $commandLine = '"{0}" -NoProfile -File "{1}" -UpdaterPath "{2}" -OutputPath "{3}"' -f $pwsh, $wrapper, $UpdaterPath, $OutputPath
     # Another script, such as a smoke run, can use the same hidden desktop; it receives -UpdaterPath, and its output goes to the output path.
     if ($Suite.Length -gt 0) { $commandLine += ' -Suite "{0}"' -f $Suite }
-    $exitCode = [Dlss5OffscreenDesktop]::Run($commandLine, $PSScriptRoot)
+    $exitCode = [PluriBotOffscreenDesktop]::Run($commandLine, $PSScriptRoot)
 }
 finally {
-    Restore-Dlss5ConsoleDelegation
+    Restore-PluriBotConsoleDelegation
 }
 "exit $exitCode"
 }

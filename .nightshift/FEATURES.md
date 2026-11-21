@@ -98,7 +98,7 @@ Give the agent task-limited read access and a small set of bootstrapper-mediated
 
 ### [Mistral Vibe host](features/mistral-vibe-host.md)
 
-Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in host detection, the interactive choice, `--host`, `--model`, `DLSS5_AGENT_HOST` and the per-host model and effort settings.
+Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in host detection, the interactive choice, `--host`, `--model`, `PLURI_BOT_AGENT_HOST` and the per-host model and effort settings.
 
 ### [Mod configuration sibling](features/mod-configuration-sibling.md)
 

@@ -24,20 +24,20 @@ $script:ScratchBase = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5
 [IO.Directory]::CreateDirectory($script:ScratchBase) | Out-Null
 $script:ScratchRoot = Join-Path $script:ScratchBase ('pluri-bot-base-' + [Guid]::NewGuid().ToString('N'))
 
-function Invoke-Dlss5Case {
+function Invoke-PluriBotCase {
     param(
         [string]$Name,
         [scriptblock]$Action
     )
 
-    # DLSS5_TEST_CASE_FILTER, a regular expression over case names, and DLSS5_TEST_FILE_FILTER, semicolon-separated test file names, run only the cases both select.
+    # PLURI_BOT_TEST_CASE_FILTER, a regular expression over case names, and PLURI_BOT_TEST_FILE_FILTER, semicolon-separated test file names, run only the cases both select.
     # In a filtered run, a selected case is named as it starts, for finding a hang.
-    $caseFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_CASE_FILTER')
-    $fileFilter = [Environment]::GetEnvironmentVariable('DLSS5_TEST_FILE_FILTER')
+    $caseFilter = [Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_CASE_FILTER')
+    $fileFilter = [Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_FILE_FILTER')
     $file = [IO.Path]::GetFileName($Action.File)
     if (-not [string]::IsNullOrEmpty($caseFilter) -and $Name -notmatch $caseFilter) { return }
     if (-not [string]::IsNullOrEmpty($fileFilter) -and $file -notin $fileFilter.Split(';')) { return }
-    if (Test-Dlss5SuiteFiltered) { Write-Host "RUN $Name" }
+    if (Test-PluriBotSuiteFiltered) { Write-Host "RUN $Name" }
     $script:CasesRun++
     $outcome = 'PASS'
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -54,11 +54,11 @@ function Invoke-Dlss5Case {
     Write-Host "TIME $($clock.ElapsedMilliseconds) $outcome $file $Name"
 }
 
-function Test-Dlss5SuiteFiltered {
-    return -not ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('DLSS5_TEST_CASE_FILTER')) -and [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('DLSS5_TEST_FILE_FILTER')))
+function Test-PluriBotSuiteFiltered {
+    return -not ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_CASE_FILTER')) -and [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_FILE_FILTER')))
 }
 
-function Assert-Dlss5Equal {
+function Assert-PluriBotEqual {
     param(
         [object]$Actual,
         [object]$Expected,
@@ -70,7 +70,7 @@ function Assert-Dlss5Equal {
     }
 }
 
-function Assert-Dlss5True {
+function Assert-PluriBotTrue {
     param(
         [bool]$Condition,
         [string]$Message
@@ -81,7 +81,7 @@ function Assert-Dlss5True {
     }
 }
 
-function New-Dlss5CandidateLibrary {
+function New-PluriBotCandidateLibrary {
     param([string]$Path)
 
     $resolvedPath = (Resolve-Path $Path).Path
@@ -101,7 +101,7 @@ function New-Dlss5CandidateLibrary {
     return [pscustomobject]@{ Path = $scratch; SelfPath = $resolvedPath }
 }
 
-function Invoke-Dlss5WithLocalAppData {
+function Invoke-PluriBotWithLocalAppData {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
         [Parameter(Mandatory=$true)][scriptblock]$Action
@@ -119,7 +119,7 @@ function Invoke-Dlss5WithLocalAppData {
     }
 }
 
-function New-Dlss5TargetExecutable {
+function New-PluriBotTargetExecutable {
     param([Parameter(Mandatory=$true)][string]$GameDirectory)
 
     $bin = Join-Path $GameDirectory 'bin'
@@ -127,7 +127,7 @@ function New-Dlss5TargetExecutable {
     [IO.File]::WriteAllBytes((Join-Path $bin 'game.exe'), [byte[]](1))
 }
 
-function New-Dlss5IsolatedLaunchFixture {
+function New-PluriBotIsolatedLaunchFixture {
     param(
         [Parameter(Mandatory=$true)][string]$Name,
         [string]$GameDirectory = '',
@@ -141,7 +141,7 @@ function New-Dlss5IsolatedLaunchFixture {
     $stubRoot = Join-Path $root 'agent'
     New-Item -ItemType Directory -Force $game, $localAppData, $stubRoot | Out-Null
     # The DLSS mission's target asks for a game executable within two folder levels; one in a subfolder leaves the top-level fingerprint unchanged.
-    if ($GameDirectory.Length -eq 0) { New-Dlss5TargetExecutable $game }
+    if ($GameDirectory.Length -eq 0) { New-PluriBotTargetExecutable $game }
     $updater = Join-Path $game 'DLSS5-ADDER.cmd'
     Copy-Item -LiteralPath $UpdaterPath -Destination $updater
     $stub = Join-Path $stubRoot 'claude.cmd'
@@ -160,7 +160,7 @@ function New-Dlss5IsolatedLaunchFixture {
     }
 }
 
-function Invoke-Dlss5ProcessWithInput {
+function Invoke-PluriBotProcessWithInput {
     param(
         [Parameter(Mandatory=$true)][string]$FilePath,
         [Parameter(Mandatory=$true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments,
@@ -216,7 +216,7 @@ function Invoke-Dlss5ProcessWithInput {
     }
 }
 
-function New-Dlss5TrustFixture {
+function New-PluriBotTrustFixture {
     param([hashtable]$Whole = @{}, [hashtable]$Engine = @{})
 
     $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
@@ -226,19 +226,19 @@ function New-Dlss5TrustFixture {
     if ($Engine.Count -gt 0) { $notes['bootstrap_engine_highest_version_seen'] = [string](($Engine.Keys | Measure-Object -Maximum).Maximum) }
     foreach ($version in $Engine.Keys) { $notes["bootstrap_engine_checksum.$version"] = $Engine[$version] }
 
-    return [pscustomobject]@{ Notes = $notes; Trust = Get-Dlss5TrustMap $notes }
+    return [pscustomobject]@{ Notes = $notes; Trust = Get-PluriBotTrustMap $notes }
 }
 
-function Write-Dlss5MachineTrustFixture {
+function Write-PluriBotMachineTrustFixture {
     param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{})
 
     New-Item -ItemType Directory -Force $MachineDirectory | Out-Null
-    $fixture = New-Dlss5TrustFixture -Whole $Whole -Engine $Engine
-    $text = ConvertTo-Dlss5NotesDocument -Notes $fixture.Notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
+    $fixture = New-PluriBotTrustFixture -Whole $Whole -Engine $Engine
+    $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
     [IO.File]::WriteAllText((Join-Path $MachineDirectory 'DLSS5_MACHINE_NOTES.md'), $text, [Text.UTF8Encoding]::new($false))
 }
 
-function New-Dlss5SubstitutedConsole {
+function New-PluriBotSubstitutedConsole {
     param([object[]]$Keys)
 
     # Each entry is a key name or a single character, optionally with the milliseconds that pass before it arrives.
@@ -254,7 +254,7 @@ function New-Dlss5SubstitutedConsole {
 }
 
 # Runs an in-process package interaction against a game-local copy under an isolated store, with the given keys on a substituted console.
-function Invoke-Dlss5PackageInteraction {
+function Invoke-PluriBotPackageInteraction {
     param([Parameter(Mandatory=$true)][string]$Name, [Parameter(Mandatory=$true)][byte[]]$Bytes, [Parameter(Mandatory=$true)][scriptblock]$Action, $Diagnosis = $null)
 
     $root = Join-Path $script:ScratchRoot $Name
@@ -262,23 +262,23 @@ function Invoke-Dlss5PackageInteraction {
     New-Item -ItemType Directory -Force $game | Out-Null
     $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
     [IO.File]::WriteAllBytes($packagePath, $Bytes)
-    $saved = @{ Identity = (Get-Variable -Name Dlss5ExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name Dlss5Startup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Console = $script:Dlss5Console; Engine = (Get-Variable -Name Dlss5ExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
-    # Invoke-Dlss5WithLocalAppData has its own Action parameter, which would shadow this one inside the block below.
+    $saved = @{ Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name PluriBotStartup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Console = $script:PluriBotConsole; Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
+    # Invoke-PluriBotWithLocalAppData has its own Action parameter, which would shadow this one inside the block below.
     $interaction = $Action
     try {
-        return Invoke-Dlss5WithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
-            New-Item -ItemType Directory -Force (Get-Dlss5StorePath) | Out-Null
-            $script:Dlss5ExecutingEngineSha256 = $script:CandidateIdentity.EngineSha256
-            $script:Dlss5ExecutingIdentity = Get-Dlss5BootstrapIdentity -Bytes $Bytes -Strict
-            $script:Dlss5Startup = [pscustomobject]@{ Diagnosis = $Diagnosis }
+        return Invoke-PluriBotWithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
+            New-Item -ItemType Directory -Force (Get-PluriBotStorePath) | Out-Null
+            $script:PluriBotExecutingEngineSha256 = $script:CandidateIdentity.EngineSha256
+            $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes $Bytes -Strict
+            $script:PluriBotStartup = [pscustomobject]@{ Diagnosis = $Diagnosis }
 
             return & $interaction $packagePath $game
         }
     }
-    finally { $script:Dlss5ExecutingIdentity = $saved.Identity; $script:Dlss5Startup = $saved.Startup; $script:Dlss5Console = $saved.Console; $script:Dlss5ExecutingEngineSha256 = $saved.Engine }
+    finally { $script:PluriBotExecutingIdentity = $saved.Identity; $script:PluriBotStartup = $saved.Startup; $script:PluriBotConsole = $saved.Console; $script:PluriBotExecutingEngineSha256 = $saved.Engine }
 }
 
-function Start-Dlss5GuardHolder {
+function Start-PluriBotGuardHolder {
     param(
         [Parameter(Mandatory=$true)][string]$Package,
         [Parameter(Mandatory=$true)][string]$LocalAppData,
@@ -288,12 +288,12 @@ function Start-Dlss5GuardHolder {
         [string]$ChildArguments = ''
     )
 
-    # Holds the package folder's guard from a separate process until Stop-Dlss5GuardHolder, as a running session would.
+    # Holds the package folder's guard from a separate process until Stop-PluriBotGuardHolder, as a running session would.
     $id = [Guid]::NewGuid().ToString('N').Substring(0, 12)
     $base = Join-Path (Split-Path -Parent $Package) ('..\holder-' + $id)
     $holder = [pscustomobject]@{ Ready = [IO.Path]::GetFullPath($base + '.ready'); Release = [IO.Path]::GetFullPath($base + '.release'); Result = [IO.Path]::GetFullPath($base + '.json'); Process = $null; ProcessId = 0 }
     $info = [Diagnostics.ProcessStartInfo]::new('pwsh')
-    foreach ($argument in @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'Hold-DLSS5Guard.ps1'), '-Library', $script:Library.Path, '-SelfPath', $script:Library.SelfPath, '-Package', $Package, '-LocalAppData', $LocalAppData, '-ReadyPath', $holder.Ready, '-ReleasePath', $holder.Release, '-Operation', $Operation)) { $info.ArgumentList.Add($argument) }
+    foreach ($argument in @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'Hold-PluriBotGuard.ps1'), '-Library', $script:Library.Path, '-SelfPath', $script:Library.SelfPath, '-Package', $Package, '-LocalAppData', $LocalAppData, '-ReadyPath', $holder.Ready, '-ReleasePath', $holder.Release, '-Operation', $Operation)) { $info.ArgumentList.Add($argument) }
     if ($HostKind.Length -gt 0) { $info.ArgumentList.Add('-HostKind'); $info.ArgumentList.Add($HostKind) }
     if ($NoRecord) { $info.ArgumentList.Add('-NoRecord') }
     if ($ChildArguments.Length -gt 0) { foreach ($argument in @('-ChildArguments', $ChildArguments, '-ChildResultPath', $holder.Result)) { $info.ArgumentList.Add($argument) } }
@@ -311,7 +311,7 @@ function Start-Dlss5GuardHolder {
     return $holder
 }
 
-function Stop-Dlss5GuardHolder {
+function Stop-PluriBotGuardHolder {
     param([Parameter(Mandatory=$true)]$Holder, [switch]$Kill)
 
     if ($Kill) { $Holder.Process.Kill($true) }
@@ -320,7 +320,7 @@ function Stop-Dlss5GuardHolder {
     $Holder.Process.Dispose()
 }
 
-function Get-Dlss5HolderText {
+function Get-PluriBotHolderText {
     param([Parameter(Mandatory=$true)]$Holder, [string]$Label = 'session', [string]$HostKind = 'claude')
 
     # The refusal names the holder's process and, for a session whose agent was selected, its host.
@@ -331,7 +331,7 @@ function Get-Dlss5HolderText {
     return "another DLSS 5 ADDER $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
 }
 
-function Get-Dlss5TestLocationFolderName {
+function Get-PluriBotTestLocationFolderName {
     param([Parameter(Mandatory=$true)][string]$Path)
 
     # The record folder name the design gives a location path: every run of characters outside [A-Za-z0-9] as one hyphen, at most 80
@@ -343,39 +343,39 @@ function Get-Dlss5TestLocationFolderName {
     return $encoded + '-' + $hash
 }
 
-function Write-Dlss5TestLocationRecord {
+function Write-PluriBotTestLocationRecord {
     param([Parameter(Mandatory=$true)][string]$LocationPath, [hashtable]$Fields = @{}, [string]$FolderName = '')
 
     # Writes a record straight into the current store, as an earlier session at that location would have, and returns its folder.
-    if ($FolderName.Length -eq 0) { $FolderName = Get-Dlss5TestLocationFolderName $LocationPath }
-    $folder = Join-Path (Get-Dlss5LocationsDirectory) $FolderName
+    if ($FolderName.Length -eq 0) { $FolderName = Get-PluriBotTestLocationFolderName $LocationPath }
+    $folder = Join-Path (Get-PluriBotLocationsDirectory) $FolderName
     New-Item -ItemType Directory -Force $folder | Out-Null
-    $notes = New-Dlss5LocationNotes
+    $notes = New-PluriBotLocationNotes
     $notes['location_path'] = $LocationPath
     foreach ($key in $Fields.Keys) { $notes[$key] = [string]$Fields[$key] }
-    Write-Dlss5LocationNotes -Path (Join-Path $folder 'LOCATION.md') -Notes $notes
+    Write-PluriBotLocationNotes -Path (Join-Path $folder 'LOCATION.md') -Notes $notes
 
     return $folder
 }
 
-function Set-Dlss5FixtureArmed {
+function Set-PluriBotFixtureArmed {
     param([Parameter(Mandatory=$true)]$Fixture)
 
     # Writes an armed state into the fixture copy, as Arm would, and returns its identity; an updater without packages is left alone.
     $bytes = [IO.File]::ReadAllBytes($Fixture.Updater)
-    $identity = Get-Dlss5BootstrapIdentity -Bytes $bytes
+    $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
     if ($null -eq $identity.PSObject.Properties['Sectioned'] -or -not $identity.Sectioned) { return $null }
     if (-not $identity.State.Armed) {
         $state = [pscustomobject]@{ Empty = $false; Armed = $true; MissionEdited = $identity.State.MissionEdited; ReplacedMissionHash = $identity.State.ReplacedMissionHash; Update = $null }
-        $bytes = Set-Dlss5PackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-Dlss5StateBody $state) })
+        $bytes = Set-PluriBotPackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })
         [IO.File]::WriteAllBytes($Fixture.Updater, $bytes)
-        $identity = Get-Dlss5BootstrapIdentity -Bytes $bytes
+        $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
     }
 
     return $identity
 }
 
-function Invoke-Dlss5IsolatedLaunch {
+function Invoke-PluriBotIsolatedLaunch {
     param(
         [Parameter(Mandatory=$true)]$Fixture,
         [hashtable]$Environment = @{},
@@ -387,17 +387,17 @@ function Invoke-Dlss5IsolatedLaunch {
     # A package opens a menu on a plain launch, so without explicit arguments the fixture copy is armed and Execute runs headless,
     # which is what a no-argument launch did before packages. Updaters without packages keep the no-argument launch.
     if (-not $PSBoundParameters.ContainsKey('Arguments')) {
-        $identity = Set-Dlss5FixtureArmed $Fixture
+        $identity = Set-PluriBotFixtureArmed $Fixture
         # An if-expression yielding @() collapses to $null, which a [string[]] variable turns into one empty argument.
         $Arguments = [string[]]@()
-        if ($null -ne $identity) { $Arguments = [string[]]@('--internal-execute', (Get-Dlss5ExpectationToken $identity)) }
+        if ($null -ne $identity) { $Arguments = [string[]]@('--internal-execute', (Get-PluriBotExpectationToken $identity)) }
     }
 
     # The dead proxy makes the background update check fail fast offline instead of querying or staging the published release.
     $variables = @{
-        DLSS5_AGENT_HOST = $Fixture.Stub
+        PLURI_BOT_AGENT_HOST = $Fixture.Stub
         DLSS5_AGENT = $Fixture.Stub
-        DLSS5_CLAUDE_MODEL = 'opus'
+        PLURI_BOT_CLAUDE_MODEL = 'opus'
         LOCALAPPDATA = $Fixture.LocalAppData
         HTTPS_PROXY = 'http://127.0.0.1:9'
         HTTP_PROXY = 'http://127.0.0.1:9'
@@ -405,14 +405,14 @@ function Invoke-Dlss5IsolatedLaunch {
     }
     foreach ($key in $Environment.Keys) { $variables[$key] = $Environment[$key] }
 
-    return Invoke-Dlss5ProcessWithInput -FilePath 'cmd.exe' -Arguments (@('/d', '/c', $Fixture.Updater) + $Arguments) -InputLines @() -WorkingDirectory $WorkingDirectory -Environment $variables
+    return Invoke-PluriBotProcessWithInput -FilePath 'cmd.exe' -Arguments (@('/d', '/c', $Fixture.Updater) + $Arguments) -InputLines @() -WorkingDirectory $WorkingDirectory -Environment $variables
 }
 
-function Get-Dlss5LaunchStatus {
+function Get-PluriBotLaunchStatus {
     param([Parameter(Mandatory=$true)]$Fixture, [hashtable]$Environment = @{})
 
-    $process = Invoke-Dlss5IsolatedLaunch -Fixture $Fixture -Arguments @('--internal-status') -Environment $Environment
-    Assert-Dlss5Equal $process.ExitCode 0 "Status launch failed: $($process.StandardError) $($process.StandardOutput)"
+    $process = Invoke-PluriBotIsolatedLaunch -Fixture $Fixture -Arguments @('--internal-status') -Environment $Environment
+    Assert-PluriBotEqual $process.ExitCode 0 "Status launch failed: $($process.StandardError) $($process.StandardOutput)"
     $line = @($process.StandardOutput.Split([char[]]@([char]13, [char]10), [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_.StartsWith('{', [StringComparison]::Ordinal) })[-1]
 
     return $line | ConvertFrom-Json
@@ -421,76 +421,76 @@ New-Item -ItemType Directory -Force $script:ScratchRoot | Out-Null
 $script:Library = $null
 
 try {
-    $script:Library = New-Dlss5CandidateLibrary -Path $UpdaterPath
+    $script:Library = New-PluriBotCandidateLibrary -Path $UpdaterPath
     . $script:Library.Path -SelfPath $script:Library.SelfPath
     # Normal launcher mode initializes this before any agent launch; strict mode rejects reading it unset.
-    $script:Dlss5Channel = $null
+    $script:PluriBotChannel = $null
     $script:CandidateBytes = [IO.File]::ReadAllBytes($UpdaterPath)
-    $script:CandidateIdentity = Get-Dlss5BootstrapIdentity -Bytes $script:CandidateBytes -Strict
+    $script:CandidateIdentity = Get-PluriBotBootstrapIdentity -Bytes $script:CandidateBytes -Strict
     $script:CandidateVersion = $script:CandidateIdentity.Version
     $script:EngineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($EnginePath)))
 
-    Invoke-Dlss5Case 'package hello-world base shares the engine and runs as a plain mission' {
+    Invoke-PluriBotCase 'package hello-world base shares the engine and runs as a plain mission' {
         $baseBytes = $script:CandidateBytes
         $base = $script:CandidateIdentity
-        Assert-Dlss5True ($base.MissionId -ceq 'hello-world' -and $base.EngineSha256 -ceq $script:EngineSha256 -and $base.PublishedSha256 -ceq $base.Sha256 -and $base.State.Empty -and -not $base.Project.Rerun) 'The base is not a published hello-world package on the engine file''s engine.'
-        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'package-base' -StubBody @('exit /b 0')
+        Assert-PluriBotTrue ($base.MissionId -ceq 'hello-world' -and $base.EngineSha256 -ceq $script:EngineSha256 -and $base.PublishedSha256 -ceq $base.Sha256 -and $base.State.Empty -and -not $base.Project.Rerun) 'The base is not a published hello-world package on the engine file''s engine.'
+        $fixture = New-PluriBotIsolatedLaunchFixture -Name 'package-base' -StubBody @('exit /b 0')
         [IO.File]::WriteAllBytes($fixture.Updater, $baseBytes)
-        Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $base.EngineSha256 }
-        $status = Get-Dlss5LaunchStatus $fixture
-        Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 'The base''s new-package box could not be accepted.'
-        $run = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', $status.expect)
-        Assert-Dlss5Equal $run.ExitCode 0 "The base did not run: $($run.StandardOutput) $($run.StandardError)"
-        Assert-Dlss5True (-not (Get-Dlss5LaunchStatus $fixture).armed) 'The base stayed armed after a run.'
+        Write-PluriBotMachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $base.EngineSha256 }
+        $status = Get-PluriBotLaunchStatus $fixture
+        Assert-PluriBotEqual (Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 'The base''s new-package box could not be accepted.'
+        $run = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', $status.expect)
+        Assert-PluriBotEqual $run.ExitCode 0 "The base did not run: $($run.StandardOutput) $($run.StandardError)"
+        Assert-PluriBotTrue (-not (Get-PluriBotLaunchStatus $fixture).armed) 'The base stayed armed after a run.'
         $folder = Join-Path $fixture.Root 'edits'
         New-Item -ItemType Directory -Force $folder | Out-Null
         $mission = [IO.File]::ReadAllText((Join-Path $MissionPath 'MISSION.md')).Replace('{{package_dir}}', '{{package_dir}} (edited)')
         [IO.File]::WriteAllText((Join-Path $folder 'MISSION.md'), $mission)
-        $absorb = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-absorb', (Get-Dlss5LaunchStatus $fixture).expect, $folder)
-        Assert-Dlss5Equal $absorb.ExitCode 0 "The base did not absorb a mission edit: $($absorb.StandardOutput) $($absorb.StandardError)"
-        Assert-Dlss5True (Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater)) -Strict).State.MissionEdited 'The base''s absorb did not mark the mission as edited.'
+        $absorb = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-absorb', (Get-PluriBotLaunchStatus $fixture).expect, $folder)
+        Assert-PluriBotEqual $absorb.ExitCode 0 "The base did not absorb a mission edit: $($absorb.StandardOutput) $($absorb.StandardError)"
+        Assert-PluriBotTrue (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater)) -Strict).State.MissionEdited 'The base''s absorb did not mark the mission as edited.'
     }
 
-    Invoke-Dlss5Case 'guard holds the hello-world base folder too' {
+    Invoke-PluriBotCase 'guard holds the hello-world base folder too' {
         $baseBytes = $script:CandidateBytes
-        $fixture = New-Dlss5IsolatedLaunchFixture -Name 'guard-base' -StubBody @('echo started>"%DLSS5_TEST_STARTED_PATH%"')
+        $fixture = New-PluriBotIsolatedLaunchFixture -Name 'guard-base' -StubBody @('echo started>"%PLURI_BOT_TEST_STARTED_PATH%"')
         $started = Join-Path $fixture.StubRoot 'started.txt'
         [IO.File]::WriteAllBytes($fixture.Updater, $baseBytes)
-        Write-Dlss5MachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = (Get-Dlss5BootstrapIdentity -Bytes $baseBytes).EngineSha256 }
-        $status = Get-Dlss5LaunchStatus $fixture
-        Assert-Dlss5Equal (Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 'The base''s new-package box could not be accepted.'
-        $holder = Start-Dlss5GuardHolder -Package $fixture.Updater -LocalAppData $fixture.LocalAppData
+        Write-PluriBotMachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = (Get-PluriBotBootstrapIdentity -Bytes $baseBytes).EngineSha256 }
+        $status = Get-PluriBotLaunchStatus $fixture
+        Assert-PluriBotEqual (Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 'The base''s new-package box could not be accepted.'
+        $holder = Start-PluriBotGuardHolder -Package $fixture.Updater -LocalAppData $fixture.LocalAppData
         try {
-            $process = Invoke-Dlss5IsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', $status.expect) -Environment @{ DLSS5_TEST_STARTED_PATH = $started }
-            Assert-Dlss5True ($process.ExitCode -eq 8 -and $process.StandardOutput.Contains('Execute refused: ' + (Get-Dlss5HolderText $holder))) "The base ran while another process held its folder (exit $($process.ExitCode)): $($process.StandardOutput)"
-            Assert-Dlss5True (-not (Test-Path -LiteralPath $started)) 'The base started its agent while another process held its folder.'
+            $process = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', $status.expect) -Environment @{ PLURI_BOT_TEST_STARTED_PATH = $started }
+            Assert-PluriBotTrue ($process.ExitCode -eq 8 -and $process.StandardOutput.Contains('Execute refused: ' + (Get-PluriBotHolderText $holder))) "The base ran while another process held its folder (exit $($process.ExitCode)): $($process.StandardOutput)"
+            Assert-PluriBotTrue (-not (Test-Path -LiteralPath $started)) 'The base started its agent while another process held its folder.'
         }
-        finally { Stop-Dlss5GuardHolder $holder }
+        finally { Stop-PluriBotGuardHolder $holder }
     }
 
-    Invoke-Dlss5Case 'store menu of the hello-world base lists the engine file and the removable records, but no record of its own' {
+    Invoke-PluriBotCase 'store menu of the hello-world base lists the engine file and the removable records, but no record of its own' {
         $opened = [Collections.Generic.List[string]]::new()
-        $savedOpen = $script:Dlss5OpenFile
-        $script:Dlss5OpenFile = { param($FilePath) $opened.Add($FilePath) }
+        $savedOpen = $script:PluriBotOpenFile
+        $script:PluriBotOpenFile = { param($FilePath) $opened.Add($FilePath) }
         try {
-            Invoke-Dlss5PackageInteraction -Name 'store-menu-base' -Bytes $script:CandidateBytes -Action {
+            Invoke-PluriBotPackageInteraction -Name 'store-menu-base' -Bytes $script:CandidateBytes -Action {
                 param($PackagePath, $Game)
-                $orphan = Write-Dlss5TestLocationRecord -LocationPath 'C:\Gone\Slot Game' -Fields @{ folder_token = ('e' * 48); game_fingerprint = ('c' * 64); transaction_status = 'stage 1' }
-                $unreadable = Join-Path (Get-Dlss5LocationsDirectory) (Get-Dlss5TestLocationFolderName 'C:\Gone\Slot Broken')
+                $orphan = Write-PluriBotTestLocationRecord -LocationPath 'C:\Gone\Slot Game' -Fields @{ folder_token = ('e' * 48); game_fingerprint = ('c' * 64); transaction_status = 'stage 1' }
+                $unreadable = Join-Path (Get-PluriBotLocationsDirectory) (Get-PluriBotTestLocationFolderName 'C:\Gone\Slot Broken')
                 New-Item -ItemType Directory -Force $unreadable | Out-Null
-                $view = Get-Dlss5StoreView -Path $PackagePath
-                Assert-Dlss5True ($null -eq $view.OwnStatus -and $view.Removable.Count -eq 2) "The base view did not list the records without one of its own: $($view.OwnStatus) $($view.Removable.Count)"
+                $view = Get-PluriBotStoreView -Path $PackagePath
+                Assert-PluriBotTrue ($null -eq $view.OwnStatus -and $view.Removable.Count -eq 2) "The base view did not list the records without one of its own: $($view.OwnStatus) $($view.Removable.Count)"
                 foreach ($target in @($orphan, $unreadable)) {
-                    $index = [array]::IndexOf(@((Get-Dlss5StoreView -Path $PackagePath).Removable | ForEach-Object { $_.Folder.Path }), $target) + 1
-                    $script:Dlss5Console = New-Dlss5SubstitutedConsole @([string]$index, 'Enter', 'y', 'Enter', 'Escape')
-                    Invoke-Dlss5StoreMenu -Path $PackagePath
-                    $output = $script:Dlss5Console.Output -join "`n"
-                    Assert-Dlss5Equal (Test-Path -LiteralPath $target) $false "The base view did not remove $target"
-                    Assert-Dlss5True (-not $output.Contains('This location''s record')) 'The base view showed a record of its own.'
+                    $index = [array]::IndexOf(@((Get-PluriBotStoreView -Path $PackagePath).Removable | ForEach-Object { $_.Folder.Path }), $target) + 1
+                    $script:PluriBotConsole = New-PluriBotSubstitutedConsole @([string]$index, 'Enter', 'y', 'Enter', 'Escape')
+                    Invoke-PluriBotStoreMenu -Path $PackagePath
+                    $output = $script:PluriBotConsole.Output -join "`n"
+                    Assert-PluriBotEqual (Test-Path -LiteralPath $target) $false "The base view did not remove $target"
+                    Assert-PluriBotTrue (-not $output.Contains('This location''s record')) 'The base view showed a record of its own.'
                 }
             }
         }
-        finally { $script:Dlss5OpenFile = $savedOpen }
+        finally { $script:PluriBotOpenFile = $savedOpen }
     }
 }
 finally {

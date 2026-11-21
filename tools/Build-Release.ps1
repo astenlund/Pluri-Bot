@@ -17,7 +17,7 @@ $base = Join-Path $OutputDirectory 'DLSS5-ADDER.cmd'
 $null = & (Join-Path $PSScriptRoot 'Assemble-Package.ps1') -Package $base -Mission (Join-Path $repository 'missions\hello-world')
 . ([scriptblock]::Create((& (Join-Path $PSScriptRoot 'Get-PayloadDefinitions.ps1') -Path $engine))) -SelfPath $engine
 $engineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($engine)))
-$baseIdentity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($base)) -Strict
+$baseIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($base)) -Strict
 if ($baseIdentity.EngineSha256 -cne $engineSha256) { throw "The base engine $($baseIdentity.EngineSha256) differs from the engine file $engineSha256." }
 if ($baseIdentity.Sha256 -cne $baseIdentity.PublishedSha256 -or $baseIdentity.MissionId -cne 'hello-world') { throw 'The base is not a published hello-world package.' }
 $utf8 = [Text.UTF8Encoding]::new($false)

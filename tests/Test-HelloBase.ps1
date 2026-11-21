@@ -43,7 +43,7 @@ function Get-Status {
 try {
     # The engine trust a confirmed first launch of the base would record, written with the base's own functions.
     $trust = Join-Path $scratchRoot 'trust.ps1'
-    $body = (& (Join-Path $PSScriptRoot '..\tools\Get-PayloadDefinitions.ps1') -Path $package) + "`r`n" + '$identity = Get-Dlss5BootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($SelfPath)) -Strict; $script:Dlss5ExecutingEngineSha256 = $identity.EngineSha256; $lock = Enter-Dlss5BootstrapLock; try { Write-Dlss5EngineTrust $identity } finally { Exit-Dlss5BootstrapLock $lock }'
+    $body = (& (Join-Path $PSScriptRoot '..\tools\Get-PayloadDefinitions.ps1') -Path $package) + "`r`n" + '$identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($SelfPath)) -Strict; $script:PluriBotExecutingEngineSha256 = $identity.EngineSha256; $lock = Enter-PluriBotBootstrapLock; try { Write-PluriBotEngineTrust $identity } finally { Exit-PluriBotBootstrapLock $lock }'
     [IO.File]::WriteAllText($trust, $body, [Text.UTF8Encoding]::new($false))
     $previous = $env:LOCALAPPDATA
     try {
