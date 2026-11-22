@@ -1906,7 +1906,7 @@ function Invoke-PluriBotRepairRelaunch {
 # Embedded sections. The framing, the section region, both body grammars, the engine hash, the mission hash and the published form are
 # fixed for every later version, so all versions compute the same values for the same file.
 $script:PluriBotSectionPrefix = '### === DLSS5_' + 'SECTION_'
-$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'update_from_version', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'update_from_version', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
 $script:PluriBotTestRecordLimit = 256
 $script:PluriBotTestDeclarationLimit = 32
 # The one test-name grammar that declarations, test file names, records and the run item share.
@@ -2593,7 +2593,7 @@ function Get-PluriBotUpdateOffer {
 }
 
 function New-PluriBotEmptyState {
-    return [pscustomobject]@{ Empty = $true; Armed = $false; MissionEdited = $false; ReplacedMissionHash = $null; Update = $null; Records = [object[]]@() }
+    return [pscustomobject]@{ Empty = $true; Armed = $false; MissionEdited = $false; ReplacedMissionHash = $null; OwnRelease = $null; Update = $null; Records = [object[]]@() }
 }
 
 function ConvertFrom-PluriBotTestRecordLine {
@@ -2664,7 +2664,13 @@ function ConvertFrom-PluriBotStateBody {
     $boolean = { param($name) $value = $values[$name]; if ($value -ceq 'true') { return $true }; if ($value -ceq 'false') { return $false }; throw [FormatException]::new('State value must be true or false: ' + $name) }
     $hash = { param($name) $value = $values[$name]; if ($value -cnotmatch '\A[0-9a-f]{64}\z') { throw [FormatException]::new('State value must be a SHA-256: ' + $name) }; return $value }
     if (-not $values.Contains('armed') -or -not $values.Contains('mission_edited')) { throw [FormatException]::new('State lacks armed or mission_edited.') }
-    $state = [pscustomobject]@{ Empty = $false; Armed = & $boolean 'armed'; MissionEdited = & $boolean 'mission_edited'; ReplacedMissionHash = $null; Update = $null; Records = [object[]]$records.ToArray() }
+    $state = [pscustomobject]@{ Empty = $false; Armed = & $boolean 'armed'; MissionEdited = & $boolean 'mission_edited'; ReplacedMissionHash = $null; OwnRelease = $null; Update = $null; Records = [object[]]$records.ToArray() }
+    # The copy's own release: a DLSS pair, or none for a copy without a verified own DLSS release.
+    if ($values.Contains('own_release')) {
+        $own = $values['own_release']
+        if ($own -cne 'none' -and $null -eq (ConvertTo-PluriBotPairKey $own)) { throw [FormatException]::new('own_release must be a pair or none.') }
+        $state.OwnRelease = if ($own -ceq 'none') { $own } else { ConvertTo-PluriBotPairKey $own }
+    }
     if ($values.Contains('replaced_mission_hash')) {
         if (-not $state.MissionEdited) { throw [FormatException]::new('replaced_mission_hash requires mission_edited.') }
         $state.ReplacedMissionHash = & $hash 'replaced_mission_hash'
@@ -2711,6 +2717,8 @@ function ConvertTo-PluriBotStateBody {
     $lines.Add('armed: ' + $(if ($State.Armed) { 'true' } else { 'false' }))
     $lines.Add('mission_edited: ' + $(if ($State.MissionEdited) { 'true' } else { 'false' }))
     if ($State.MissionEdited -and $null -ne $State.ReplacedMissionHash) { $lines.Add('replaced_mission_hash: ' + $State.ReplacedMissionHash) }
+    $own = Get-PluriBotStateOwnRelease $State
+    if ($null -ne $own) { $lines.Add('own_release: ' + $own) }
     if ($null -ne $State.Update) {
         $lines.Add('update_from_version: ' + [string][int]$State.Update.FromVersion)
         if ($null -ne $State.Update.FromMissionHash) { $lines.Add('update_from_mission_hash: ' + $State.Update.FromMissionHash) }
@@ -4597,7 +4605,10 @@ function New-PluriBotUpdatedCopyBytes {
         $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -KeptMission $true -OfferedMissionHash $offered
         # A pending engine-only record keeps reporting from the state the user last acknowledged, with the newest offer.
         if ($null -ne $pending) { $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -KeptMission $true -OfferedMissionHash $offered }
-        $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $replaced; Update = $record; Records = (Get-PluriBotStateRecords $Local.State) }
+        # The kept mission makes this an edited copy, which takes a recorded release it applied as its own; an adopted candidate that is no
+        # recorded release leaves the copy's own release as it was.
+        $own = if (Test-PluriBotIdentityTrusted $Chosen $Trust) { Get-PluriBotPairKey $Chosen } else { Get-PluriBotOwnRelease $Local $Trust }
+        $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $replaced; OwnRelease = $own; Update = $record; Records = (Get-PluriBotStateRecords $Local.State) }
 
         return ,(Set-PluriBotPackageSections -Bytes $Chosen.PublishedBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $Local.MissionFiles); STATE = (ConvertTo-PluriBotStateBody $state) }))
     }
@@ -8186,10 +8197,19 @@ function Invoke-PluriBotPackageWrite {
     }
 }
 
+function Get-PluriBotStateOwnRelease {
+    param($State)
+
+    # The own-release record of a state object, or null where it has none, as a state built before the record existed has none.
+    if ($null -eq $State -or $null -eq $State.PSObject.Properties['OwnRelease']) { return $null }
+
+    return $State.OwnRelease
+}
+
 function Copy-PluriBotState {
     param([Parameter(Mandatory)]$State)
 
-    return [pscustomobject]@{ Empty = $false; Armed = $State.Armed; MissionEdited = $State.MissionEdited; ReplacedMissionHash = $State.ReplacedMissionHash; Update = $State.Update; Records = (Get-PluriBotStateRecords $State) }
+    return [pscustomobject]@{ Empty = $false; Armed = $State.Armed; MissionEdited = $State.MissionEdited; ReplacedMissionHash = $State.ReplacedMissionHash; OwnRelease = (Get-PluriBotStateOwnRelease $State); Update = $State.Update; Records = (Get-PluriBotStateRecords $State) }
 }
 
 function Set-PluriBotDisarmed {
@@ -8638,7 +8658,7 @@ function Invoke-PluriBotExplode {
 }
 
 function Get-PluriBotMissionEditState {
-    param([Parameter(Mandatory)]$Current)
+    param([Parameter(Mandatory)]$Current, [string]$NewMissionId = '')
 
     # Every mission content write disarms the package, removes its test records and marks the copy as edited, whether or not the bytes changed.
     $state = Copy-PluriBotState $Current.State
@@ -8651,6 +8671,11 @@ function Get-PluriBotMissionEditState {
         $state.ReplacedMissionHash = if (Test-PluriBotIdentityTrusted $Current $trust) { $Current.MissionSha256 } else { $null }
         if ($null -ne $state.ReplacedMissionHash) { Save-PluriBotMissionAncestor -Files $Current.MissionFiles -MissionHash $Current.MissionSha256 }
     }
+    # The first content write records the copy's own release as it stands just before the write, and later writes keep it, apart from a
+    # write that turns a copy of another mission into a DLSS one, whose earlier pairs belong to another numbering.
+    $newId = if ($NewMissionId.Length -gt 0) { $NewMissionId } else { $Current.MissionId }
+    if ($newId -ceq 'dlss5' -and $Current.MissionId -cne 'dlss5') { $state.OwnRelease = 'none' }
+    elseif ($null -eq $state.OwnRelease) { $state.OwnRelease = Get-PluriBotOwnRelease $Current (Read-PluriBotTrustState).Trust }
 
     return $state
 }
@@ -8823,7 +8848,7 @@ function Invoke-PluriBotAbsorb {
             $project = ConvertFrom-PluriBotProjectConfig -Bytes ([byte[]]$files['PROJECT.json']) -Strict
             $mismatch = Get-PluriBotTestDeclarationMismatch -Files $files -Project $project
             if ($mismatch.Length -gt 0) { throw [InvalidOperationException]::new('the mission''s tests would be inconsistent: ' + $mismatch + '. Drop each test file together with the PROJECT.json that declares it.') }
-            $state = Get-PluriBotMissionEditState $Current
+            $state = Get-PluriBotMissionEditState $Current -NewMissionId $project.MissionId
             $body = ConvertTo-PluriBotMissionBody $files
             # Verification decodes the new mission body again in memory before the file is replaced and compares every supplied file.
             $exploded = ConvertFrom-PluriBotMissionBody $body
@@ -9438,7 +9463,7 @@ function Write-PluriBotMergedMission {
         $local = $read.Local
         $state = Read-PluriBotSharedBootstrapState -AllowMalformedCanonical -AllowUnavailable
         Assert-PluriBotBackupUntracked -Path $Path -Local $local -State $state -Action 'Merging'
-        $merged = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $Inputs.ReleaseHash; Update = $null; Records = [object[]]@() }
+        $merged = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $Inputs.ReleaseHash; OwnRelease = (Get-PluriBotStateOwnRelease $local.State); Update = $null; Records = [object[]]@() }
         $bytes = Set-PluriBotPackageSections -Bytes ([byte[]]$local.Bytes) -Bodies ([ordered]@{ MISSION = $Result.Body; STATE = (ConvertTo-PluriBotStateBody $merged) })
         $written = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict
         if ($written.MissionSha256 -cne $Result.MissionSha256) { throw [IO.InvalidDataException]::new('The merged mission changed while it was being written. Nothing was changed.') }
