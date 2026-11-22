@@ -3148,7 +3148,8 @@ function Invoke-PluriBotPayloadDump {
         return 2
     }
     $bytes = [IO.File]::ReadAllBytes($BootstrapPath)
-    # The framing reading lets a copy whose only problem is mission validation still give up its mission files.
+    # The framing reading lets a copy whose only problem is mission validation still give up its mission files, unless PROJECT.json fails
+    # the fields both readings check: the mission id, the mission version or the declared package file name.
     $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
     if ($identity.Version -ne $script:PluriBotEngineVersion -or -not (Test-PluriBotFileHoldsPayload -Bytes $bytes -PayloadBytes $ExecutingPayloadBytes)) {
         throw [IO.IOException]::new("The bootstrap file changed after this run started; run it again: $BootstrapPath")
