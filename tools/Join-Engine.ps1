@@ -7,7 +7,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Joins the engine wrapper and payload.ps1 into the engine file: the payload's lines go between the wrapper's adjacent payload markers.
-# The engine file is a package with empty MISSION and STATE sections, so its SHA-256 is the engine hash of every package assembled from it.
+# The result is the engine form: empty MISSION and STATE sections and no build mark, which the engine refuses as a package and runs only
+# for assembly, so its SHA-256 is the engine hash of every package assembled from it.
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $newline = [string][char]13 + [char]10
 $wrapperLines = [Collections.Generic.List[string]]::new([string[]]$utf8.GetString([IO.File]::ReadAllBytes($Wrapper)).Split($newline, [StringSplitOptions]::None))

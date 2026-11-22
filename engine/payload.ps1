@@ -10,11 +10,6 @@ $ErrorActionPreference = 'Stop'
 # Constants / markers
 # ------------------------------------------------------------------------------
 
-$BootstrapVersionMarker = 'rem DLSS5_BOOTSTRAP_VERSION='
-$PayloadMarkerPrefix     = '### === POWERSHELL_PAYLOAD_'
-$PayloadMarkerSuffix     = ' ==='
-$PayloadBeginMarker      = $PayloadMarkerPrefix + 'BEGIN' + $PayloadMarkerSuffix
-$PayloadEndMarker        = $PayloadMarkerPrefix + 'END' + $PayloadMarkerSuffix
 $GameNotesMarkerPrefix   = '### === DLSS5_GAME_NOTES_'
 $GameNotesMarkerSuffix   = ' ==='
 $GameNotesBeginMarker    = $GameNotesMarkerPrefix + 'BEGIN' + $GameNotesMarkerSuffix
@@ -1166,7 +1161,7 @@ function Invoke-PluriBotHardwareProbeReport {
     param([Parameter(Mandatory)][string]$UpdaterPath)
 
     $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))
-    if ($identity.Version -ne $script:PluriBotPayloadBootstrapVersion) { throw [IO.InvalidDataException]::new('The bootstrap file changed after this run started; run it again.') }
+    if ($identity.Version -ne $script:PluriBotEngineVersion) { throw [IO.InvalidDataException]::new('The bootstrap file changed after this run started; run it again.') }
     # Only a trusted copy migrates or writes; the snapshot write below checks the same trust again under the bootstrap lock.
     if (-not (Test-PluriBotEngineTrusted $identity (Read-PluriBotTrustState).Trust)) { throw [IO.InvalidDataException]::new('Executing bootstrap lacks its immutable trust record in the engine file.') }
     Move-PluriBotLegacyHardwareKeys
@@ -1701,20 +1696,37 @@ public static class PluriBotFileNative
 '@
 }
 
-$script:PluriBotPayloadBootstrapVersion = 67
-# Packages built before the engine's rename declare the payload version under its earlier name, which the identity parse still reads.
-$script:PluriBotPayloadVersionLine = '^\$script:(?:PluriBot|Dlss5)PayloadBootstrapVersion'
+$script:PluriBotEngineVersion = 1
+# The version declarations and the build mark. Both declarations name the engine version; the optional mark line, directly after the
+# batch declaration, sets the dev or local mark and lies outside the hashed engine text. A file with the legacy batch declaration is a
+# legacy package, which this engine refuses.
+$script:PluriBotBatchVersionPrefix = 'rem PLURI_BOT_' + 'ENGINE_VERSION'
+$script:PluriBotPayloadVersionPattern = '^\$script:PluriBotEngineVersion(?![A-Za-z0-9_])'
+$script:PluriBotBuildMarkPrefix = 'rem PLURI_BOT_' + 'BUILD'
+$script:PluriBotLegacyVersionPrefix = 'rem DLSS5_' + 'BOOTSTRAP_VERSION'
+$script:PluriBotBuildMarks = @('dev', 'local')
+$script:PluriBotLegacyPackageMessage = 'This file is a legacy package, which this engine does not read: replace it by hand with the current release.'
+$script:PluriBotEngineFormMessage = 'This file is the engine file: it holds no mission and runs only --internal-assemble "mission folder" release|dev|local "output file".'
 $script:PluriBotUserPrompt = ''
 $script:PluriBotBatchPercentVariable = 'PLURI_BOT_PERCENT'
 $script:PluriBotGistOwner = 'astenlund'
 $script:PluriBotGistId = 'b05c26b341d569124bcdd0edf29c34cf'
 
 function Get-PluriBotBootstrapIdentity {
-    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes, [switch]$Strict)
+    # -EngineForm accepts only the engine form (empty MISSION and STATE sections, no mark), which runs only assembly; without it the
+    # engine form is refused, since it is not a launchable package.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes, [switch]$Strict, [switch]$EngineForm)
 
     if ($Bytes.Length -eq 0 -or $Bytes.Length -gt 4MB) { throw [FormatException]::new('Bootstrap size is invalid.') }
-    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 239 -and $Bytes[1] -eq 187 -and $Bytes[2] -eq 191) { throw [FormatException]::new('Bootstrap must not have a byte-order mark.') }
-    $text = [Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
+    $byteOrderMark = $Bytes.Length -ge 3 -and $Bytes[0] -eq 239 -and $Bytes[1] -eq 187 -and $Bytes[2] -eq 191
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $text = if ($byteOrderMark) { $utf8.GetString($Bytes, 3, $Bytes.Length - 3) } else { $utf8.GetString($Bytes) }
+    # A legacy package is named as one whatever its line endings or byte-order mark, so a legacy copy an editor or a checkout converted is
+    # not reported as damaged.
+    foreach ($line in $text.Split([char[]]@([char]13, [char]10))) {
+        if ($line.StartsWith($script:PluriBotLegacyVersionPrefix, [StringComparison]::Ordinal)) { throw [FormatException]::new($script:PluriBotLegacyPackageMessage) }
+    }
+    if ($byteOrderMark) { throw [FormatException]::new('Bootstrap must not have a byte-order mark.') }
     $newline = [string][char]13 + [char]10
     $remainder = $text.Replace($newline, '')
     if ($remainder.Contains([char]13) -or $remainder.Contains([char]10) -or -not $text.EndsWith($newline, [StringComparison]::Ordinal) -or $text.EndsWith($newline + $newline, [StringComparison]::Ordinal)) {
@@ -1722,12 +1734,21 @@ function Get-PluriBotBootstrapIdentity {
     }
     $lines = $text.Split($newline, [StringSplitOptions]::None)
     if ($lines[0] -cne '@echo off') { throw [FormatException]::new('Bootstrap first line is invalid.') }
-    $batch = @($lines | Where-Object { $_.StartsWith('rem DLSS5_BOOTSTRAP_VERSION', [StringComparison]::Ordinal) })
-    $payload = @($lines | Where-Object { $_ -cmatch $script:PluriBotPayloadVersionLine })
+    $batchIndexes = @(for ($index = 0; $index -lt $lines.Count; $index++) { if ($lines[$index].StartsWith($script:PluriBotBatchVersionPrefix, [StringComparison]::Ordinal)) { $index } })
+    $payload = @($lines | Where-Object { $_ -cmatch $script:PluriBotPayloadVersionPattern })
     $batchVersion = 0
     $payloadVersion = 0
-    if ($batch.Count -ne 1 -or $batch[0] -cnotmatch '^rem DLSS5_BOOTSTRAP_VERSION=([1-9][0-9]*)\z' -or -not [int]::TryParse($Matches[1], [ref]$batchVersion)) { throw [FormatException]::new('Invalid batch version declaration.') }
-    if ($payload.Count -ne 1 -or $payload[0] -cnotmatch ($script:PluriBotPayloadVersionLine + ' = ([1-9][0-9]*)\z') -or -not [int]::TryParse($Matches[1], [ref]$payloadVersion) -or $batchVersion -ne $payloadVersion) { throw [FormatException]::new('Invalid payload version declaration.') }
+    if ($batchIndexes.Count -ne 1 -or $lines[$batchIndexes[0]] -cnotmatch ('^' + $script:PluriBotBatchVersionPrefix + '=([1-9][0-9]{0,8})\z') -or -not [int]::TryParse($Matches[1], [ref]$batchVersion)) { throw [FormatException]::new('Invalid batch version declaration.') }
+    if ($payload.Count -ne 1 -or $payload[0] -cnotmatch ($script:PluriBotPayloadVersionPattern + ' = ([1-9][0-9]{0,8})\z') -or -not [int]::TryParse($Matches[1], [ref]$payloadVersion) -or $batchVersion -ne $payloadVersion) { throw [FormatException]::new('Invalid payload version declaration.') }
+    $markIndexes = @(for ($index = 0; $index -lt $lines.Count; $index++) { if ($lines[$index].StartsWith($script:PluriBotBuildMarkPrefix, [StringComparison]::Ordinal)) { $index } })
+    $mark = $null
+    if ($markIndexes.Count -gt 1) { throw [FormatException]::new('A package carries at most one build mark.') }
+    if ($markIndexes.Count -eq 1) {
+        $markIndex = $markIndexes[0]
+        if ($markIndex -ne $batchIndexes[0] + 1 -or $lines[$markIndex] -cnotmatch ('^' + $script:PluriBotBuildMarkPrefix + '=(' + ($script:PluriBotBuildMarks -join '|') + ')\z')) { throw [FormatException]::new('The build mark is invalid or misplaced.') }
+        $mark = $Matches[1]
+    }
+    else { $markIndex = -1 }
     $beginMarker = '### === POWERSHELL_PAYLOAD_' + 'BEGIN ==='
     $endMarker = '### === POWERSHELL_PAYLOAD_' + 'END ==='
     if (@($lines | Where-Object { $_ -ceq $beginMarker }).Count -ne 1 -or @($lines | Where-Object { $_ -ceq $endMarker }).Count -ne 1) { throw [FormatException]::new('Invalid payload markers.') }
@@ -1735,18 +1756,35 @@ function Get-PluriBotBootstrapIdentity {
     $end = [Array]::IndexOf($lines, $endMarker)
     if ($begin -le 1 -or $end -le $begin -or $lines[-2] -cne $endMarker -or @($lines[1..($begin - 1)] | Where-Object { $_.Length -gt 0 }).Count -eq 0) { throw [FormatException]::new('Invalid payload placement.') }
     $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes))
-    $identity = [pscustomobject]@{ Version = $batchVersion; Sha256 = $sha256; Length = $Bytes.Length; Bytes = $Bytes.Clone(); Sectioned = $false; EngineSha256 = $null; MissionSha256 = $null; MissionId = $null; MissionFiles = $null; Project = $null; Seed = $null; State = $null; PublishedBytes = $null; PublishedSha256 = $sha256; StateKnown = $false }
+    $identity = [pscustomobject]@{ Version = $batchVersion; Sha256 = $sha256; Length = $Bytes.Length; Bytes = $Bytes.Clone(); EngineForm = $false; Mark = $mark; EngineSha256 = $null; MissionSha256 = $null; MissionId = $null; MissionVersion = $null; PackageFile = $null; MissionFiles = $null; Project = $null; Seed = $null; State = $null; PublishedBytes = $null; PublishedSha256 = $sha256; StateKnown = $false }
     $sections = Get-PluriBotSectionLayout -Lines $lines -Begin $begin
-    if ($batchVersion -lt $script:PluriBotFirstSectionedVersion) {
-        if ($sections.Count -gt 0) { throw [FormatException]::new('A bootstrap before version ' + $script:PluriBotFirstSectionedVersion + ' cannot carry embedded sections.') }
-        $identity.PublishedBytes = $identity.Bytes
+    $names = @($sections | ForEach-Object { $_.Name })
+    if (@($names | Where-Object { $_ -ceq 'MISSION' }).Count -ne 1 -or @($names | Where-Object { $_ -ceq 'STATE' }).Count -ne 1) { throw [FormatException]::new('A package needs exactly one MISSION and one STATE section.') }
+    $missionSection = @($sections | Where-Object { $_.Name -ceq 'MISSION' })[0]
+    $stateSection = @($sections | Where-Object { $_.Name -ceq 'STATE' })[0]
+    $engineLines = [Collections.Generic.List[string]]::new()
+    $publishedLines = [Collections.Generic.List[string]]::new()
+    $bodyOwner = @{}
+    foreach ($section in $sections) { for ($index = $section.Start + 1; $index -lt $section.End; $index++) { $bodyOwner[$index] = $section.Name } }
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if ($index -eq $markIndex) { $publishedLines.Add($lines[$index]) }
+        elseif (-not $bodyOwner.ContainsKey($index)) { $engineLines.Add($lines[$index]); $publishedLines.Add($lines[$index]) }
+        elseif ($bodyOwner[$index] -ceq 'MISSION') { $publishedLines.Add($lines[$index]) }
+    }
+    $engineBytes = $utf8.GetBytes([string]::Join($newline, $engineLines))
+    $publishedBytes = $utf8.GetBytes([string]::Join($newline, $publishedLines))
+    $identity.EngineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($engineBytes))
+    $identity.PublishedBytes = $publishedBytes
+    $identity.PublishedSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($publishedBytes))
+    # The engine form is the engine text alone: every section empty and no mark, so its SHA-256 is its engine hash.
+    $isEngineForm = $null -eq $mark -and @($sections | Where-Object { $_.Body.Count -gt 0 }).Count -eq 0
+    if ($EngineForm) {
+        if (-not $isEngineForm) { throw [FormatException]::new('The file is not an engine form: it carries a mission, state or a build mark.') }
+        $identity.EngineForm = $true
 
         return $identity
     }
-    $names = @($sections | ForEach-Object { $_.Name })
-    if (@($names | Where-Object { $_ -ceq 'MISSION' }).Count -ne 1 -or @($names | Where-Object { $_ -ceq 'STATE' }).Count -ne 1) { throw [FormatException]::new('A sectioned bootstrap needs exactly one MISSION and one STATE section.') }
-    $missionSection = @($sections | Where-Object { $_.Name -ceq 'MISSION' })[0]
-    $stateSection = @($sections | Where-Object { $_.Name -ceq 'STATE' })[0]
+    if ($isEngineForm) { throw [FormatException]::new($script:PluriBotEngineFormMessage) }
     $files = ConvertFrom-PluriBotMissionBody $missionSection.Body
     if (-not $files.Contains('PROJECT.json')) { throw [FormatException]::new('Mission content has no PROJECT.json.') }
     $project = ConvertFrom-PluriBotProjectConfig -Bytes $files['PROJECT.json'] -Strict:$Strict
@@ -1757,27 +1795,14 @@ function Get-PluriBotBootstrapIdentity {
         $stateKnown = $false
         $state = $null
     }
-    $engineLines = [Collections.Generic.List[string]]::new()
-    $publishedLines = [Collections.Generic.List[string]]::new()
-    $bodyOwner = @{}
-    foreach ($section in $sections) { for ($index = $section.Start + 1; $index -lt $section.End; $index++) { $bodyOwner[$index] = $section.Name } }
-    for ($index = 0; $index -lt $lines.Count; $index++) {
-        if (-not $bodyOwner.ContainsKey($index)) { $engineLines.Add($lines[$index]); $publishedLines.Add($lines[$index]) }
-        elseif ($bodyOwner[$index] -ceq 'MISSION') { $publishedLines.Add($lines[$index]) }
-    }
-    $utf8 = [Text.UTF8Encoding]::new($false, $true)
-    $engineBytes = $utf8.GetBytes([string]::Join($newline, $engineLines))
-    $publishedBytes = $utf8.GetBytes([string]::Join($newline, $publishedLines))
-    $identity.Sectioned = $true
-    $identity.EngineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($engineBytes))
     $identity.MissionSha256 = Get-PluriBotMissionHash $files
     $identity.MissionId = $project.MissionId
+    $identity.MissionVersion = $project.MissionVersion
+    $identity.PackageFile = $project.PackageFile
     $identity.MissionFiles = $files
     $identity.Project = $project
     $identity.State = $state
     $identity.StateKnown = $stateKnown
-    $identity.PublishedBytes = $publishedBytes
-    $identity.PublishedSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($publishedBytes))
     if ($Strict) {
         $mismatch = Get-PluriBotTestDeclarationMismatch -Files $files -Project $project
         if ($mismatch.Length -gt 0) { throw [FormatException]::new('The mission''s tests are inconsistent: ' + $mismatch + '.') }
@@ -1869,7 +1894,6 @@ function Invoke-PluriBotRepairRelaunch {
 
 # Embedded sections. The framing, the section region, both body grammars, the engine hash, the mission hash and the published form are
 # fixed for every later version, so all versions compute the same values for the same file.
-$script:PluriBotFirstSectionedVersion = 50
 $script:PluriBotSectionPrefix = '### === DLSS5_' + 'SECTION_'
 $script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'update_from_version', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
 $script:PluriBotTestRecordLimit = 256
@@ -1882,7 +1906,8 @@ function Test-PluriBotSectionLine {
     param([AllowEmptyString()][string]$Line)
 
     if ($Line.Contains('### === POWERSHELL_PAYLOAD_')) { return $false }
-    if ($Line.StartsWith('rem DLSS5_BOOTSTRAP_VERSION', [StringComparison]::Ordinal) -or $Line -cmatch $script:PluriBotPayloadVersionLine) { return $false }
+    foreach ($prefix in @($script:PluriBotBatchVersionPrefix, $script:PluriBotBuildMarkPrefix, $script:PluriBotLegacyVersionPrefix)) { if ($Line.StartsWith($prefix, [StringComparison]::Ordinal)) { return $false } }
+    if ($Line -cmatch $script:PluriBotPayloadVersionPattern) { return $false }
     if ($Line.StartsWith($script:PluriBotSectionPrefix, [StringComparison]::Ordinal)) { return $false }
     # cmd.exe treats a line as a label when its first character after whitespace and the ; , = delimiters is a colon.
     $trimmed = $Line.TrimStart([char]32, [char]9, [char]59, [char]44, [char]61)
@@ -1920,13 +1945,20 @@ function Get-PluriBotSectionLayout {
     return ,$sections.ToArray()
 }
 
+function Test-PluriBotDeviceName {
+    param([AllowEmptyString()][string]$Name)
+
+    # Whether a name, or a file name's stem before its first dot, names a Windows device, in any case. Mission file names, the package
+    # file name and a mission id that declares stores all refuse one through this single list.
+    return [Linq.Enumerable]::Contains([string[]]$script:PluriBotReservedDeviceNames, $Name.Split('.')[0], [StringComparer]::OrdinalIgnoreCase)
+}
+
 function Test-PluriBotMissionFileName {
     param([AllowEmptyString()][string]$Name)
 
     if ($Name -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -or $Name.EndsWith('.', [StringComparison]::Ordinal)) { return $false }
-    $stem = $Name.Split('.')[0]
 
-    return $stem.ToUpperInvariant() -cnotin $script:PluriBotReservedDeviceNames
+    return -not (Test-PluriBotDeviceName $Name)
 }
 
 function ConvertFrom-PluriBotMissionBody {
@@ -2012,21 +2044,42 @@ $script:PluriBotConfigByteLimit = 65536
 $script:PluriBotStoreSlots = @('target', 'machine', 'knowledge')
 $script:PluriBotPostRunCheckNames = @('display-targets')
 $script:PluriBotStoreByteLimit = 1MB
-$script:PluriBotWindowsDeviceNames = @('con', 'prn', 'aux', 'nul') + @(1..9 | ForEach-Object { 'com' + $_; 'lpt' + $_ })
+
+function Get-PluriBotDefaultPackageFile {
+    param([Parameter(Mandatory)][string]$MissionId)
+
+    # The package file name a mission that declares none takes.
+    if ($MissionId -ceq 'dlss5') { return 'DLSS5-Bot.cmd' }
+
+    return 'Pluri-Bot.cmd'
+}
 
 function ConvertFrom-PluriBotProjectConfig {
     param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes, [switch]$Strict)
 
     $fields = ConvertFrom-PluriBotJsonObject -Bytes $Bytes -Limit $script:PluriBotConfigByteLimit
     $missionId = Get-PluriBotJsonString $fields 'mission_id' '\A[a-z0-9-]{1,64}\z'
-    $project = [pscustomobject]@{ MissionId = $missionId; Rerun = $false; ApprovalMode = 'default'; Target = $null; Tests = [object[]]@(); Stores = $null; PostRunChecks = $null }
-    # The framing reading reads only the mission id and rerun, so a later version's project keys stay stageable.
+    $project = [pscustomobject]@{ MissionId = $missionId; MissionVersion = $null; PackageFile = (Get-PluriBotDefaultPackageFile $missionId); PackageFileDeclared = $false; Rerun = $false; ApprovalMode = 'default'; Target = $null; Tests = [object[]]@(); Stores = $null; PostRunChecks = $null }
+    # The mission version and the declared package file name are read in both readings, since the update path and the release reader
+    # depend on them; an absent mission version reads as unknown.
+    if ($fields.ContainsKey('mission_version')) {
+        $versionValue = 0
+        if ($fields['mission_version'].ValueKind -ne [Text.Json.JsonValueKind]::Number -or -not $fields['mission_version'].TryGetInt32([ref]$versionValue) -or $versionValue -lt 1) { throw [FormatException]::new('PROJECT.json mission_version must be a positive whole number.') }
+        $project.MissionVersion = $versionValue
+    }
+    if ($fields.ContainsKey('package_file')) {
+        $packageFile = Get-PluriBotJsonString $fields 'package_file' '\A[A-Za-z0-9][A-Za-z0-9._-]{0,59}\.cmd\z'
+        if (Test-PluriBotDeviceName $packageFile) { throw [FormatException]::new('PROJECT.json package_file names a Windows device: ' + $packageFile) }
+        $project.PackageFile = $packageFile
+        $project.PackageFileDeclared = $true
+    }
+    # The framing reading otherwise reads only the mission id and rerun, so a later version's project keys stay stageable.
     if (-not $Strict) {
         if ($fields.ContainsKey('rerun')) { $project.Rerun = $fields['rerun'].ValueKind -eq [Text.Json.JsonValueKind]::True }
 
         return $project
     }
-    foreach ($name in $fields.Keys) { if ($name -cnotin @('mission_id', 'rerun', 'approval_mode', 'target', 'tests', 'stores', 'post_run_checks')) { throw [FormatException]::new('PROJECT.json has an unknown field: ' + $name) } }
+    foreach ($name in $fields.Keys) { if ($name -cnotin @('mission_id', 'mission_version', 'package_file', 'rerun', 'approval_mode', 'target', 'tests', 'stores', 'post_run_checks')) { throw [FormatException]::new('PROJECT.json has an unknown field: ' + $name) } }
     if ($fields.ContainsKey('stores')) { $project.Stores = ConvertFrom-PluriBotStoreDeclarations $fields['stores'] }
     if ($fields.ContainsKey('post_run_checks')) { $project.PostRunChecks = ConvertFrom-PluriBotPostRunChecks $fields['post_run_checks'] }
     Assert-PluriBotStoreDeclarations $project
@@ -2044,7 +2097,12 @@ function ConvertFrom-PluriBotProjectConfig {
 function ConvertTo-PluriBotProjectConfigBytes {
     param([Parameter(Mandatory)]$Project)
 
-    $fields = [ordered]@{ 'mission_id' = $Project.MissionId; 'rerun' = [bool]$Project.Rerun; 'approval_mode' = $Project.ApprovalMode }
+    $fields = [ordered]@{ 'mission_id' = $Project.MissionId }
+    # Fields the project did not carry stay absent, as for the store declarations below.
+    if ($null -ne $Project.PSObject.Properties['MissionVersion'] -and $null -ne $Project.MissionVersion) { $fields['mission_version'] = [int]$Project.MissionVersion }
+    if ($null -ne $Project.PSObject.Properties['PackageFileDeclared'] -and $Project.PackageFileDeclared) { $fields['package_file'] = $Project.PackageFile }
+    $fields['rerun'] = [bool]$Project.Rerun
+    $fields['approval_mode'] = $Project.ApprovalMode
     if ($null -ne $Project.Target) {
         $checks = [object[]]@(foreach ($check in $Project.Target) { [ordered]@{ 'present' = $check.Present; 'except' = [object[]]@($check.Except); 'depth' = $check.Depth } })
         $fields['target'] = [ordered]@{ 'all' = $checks }
@@ -2119,7 +2177,7 @@ function Assert-PluriBotStoreDeclarations {
     $game = $Project.MissionId -ceq 'dlss5'
     $stores = Get-PluriBotProjectStores $Project
     # A store's path is built from the id, and Windows can resolve such a path segment to a device instead of a file.
-    if ($stores.Count -gt 0 -and $Project.MissionId -cin $script:PluriBotWindowsDeviceNames) { throw [FormatException]::new('PROJECT.json mission_id names a Windows device, so a mission using it cannot declare stores: ' + $Project.MissionId) }
+    if ($stores.Count -gt 0 -and (Test-PluriBotDeviceName $Project.MissionId)) { throw [FormatException]::new('PROJECT.json mission_id names a Windows device, so a mission using it cannot declare stores: ' + $Project.MissionId) }
     foreach ($slot in $stores.Keys) {
         if ($game -and $stores[$slot] -cne 'keyed') { throw [FormatException]::new('The stores of the dlss5 mission must be keyed.') }
         if (-not $game -and $stores[$slot] -cne 'free-form') { throw [FormatException]::new('Only the dlss5 mission can use the keyed store format.') }
@@ -2686,8 +2744,8 @@ function Set-PluriBotPackageSections {
 function Test-PluriBotCleanPublishedPackage {
     param([Parameter(Mandatory)]$Identity)
 
-    # Update sources (the canonical slot, the stage and a fetched remote) are legacy files or DLSS packages in published form.
-    return -not $Identity.Sectioned -or ($Identity.MissionId -ceq 'dlss5' -and $Identity.Sha256 -ceq $Identity.PublishedSha256)
+    # Update sources (the canonical slot, the stage and a fetched remote) are DLSS packages in published form.
+    return $Identity.MissionId -ceq 'dlss5' -and $Identity.Sha256 -ceq $Identity.PublishedSha256
 }
 
 # Mission templates. MISSION.md holds an @@template block and @@mode blocks made of @@part blocks; {{name}} placeholders are filled in
@@ -2908,6 +2966,8 @@ function Resolve-PluriBotLaunchArguments {
         Mode = $mode
         Argument1 = if ($remaining.Count -gt 1) { $remaining[1] } else { '' }
         Argument2 = if ($remaining.Count -gt 2) { $remaining[2] } else { '' }
+        # Only --internal-assemble takes a third argument; every other mode treats it as an extra one.
+        Argument3 = if ($remaining.Count -gt 3) { $remaining[3] } else { '' }
         ExtraArgument = if ($remaining.Count -gt 3) { 'extra' } else { '' }
         ArgumentPresent = $remaining.Count -gt 0
         ArgumentCount = $remaining.Count
@@ -2993,11 +3053,29 @@ function Resolve-PluriBotGameLocalUpdaterArgument {
 }
 
 function Invoke-PluriBotInternalDispatch {
-    param([string]$Mode, [string]$Argument1, [string]$Argument2, [string]$ExtraArgument, [int]$ArgumentCount = -1)
+    param([string]$Mode, [string]$Argument1, [string]$Argument2, [string]$Argument3 = '', [string]$ExtraArgument, [int]$ArgumentCount = -1, [byte[]]$PayloadBytes = $null)
 
-    if ($ExtraArgument.Length -ne 0) { return 2 }
     try {
+        if ($Mode -ceq '--internal-assemble') {
+            if ($ArgumentCount -ne 4 -or $Argument1.Length -eq 0 -or $Argument3.Length -eq 0 -or $Argument2 -cnotin @('release', 'dev', 'local')) {
+                [Console]::Error.WriteLine('Usage: engine.cmd --internal-assemble "mission folder" release|dev|local "output file". Nothing was written.')
+
+                return 2
+            }
+
+            return (Invoke-PluriBotAssembly -EnginePath $SelfPath -PayloadBytes $PayloadBytes -MissionFolder $Argument1 -Kind $Argument2 -OutputPath $Argument3)
+        }
+        if ($ExtraArgument.Length -ne 0) { return 2 }
         switch -CaseSensitive ($Mode) {
+            '--internal-write-engine' {
+                if ($ArgumentCount -ne 2 -or $Argument1.Length -eq 0) {
+                    [Console]::Error.WriteLine('Usage: DLSS5-ADDER.cmd --internal-write-engine "output file". Nothing was written.')
+
+                    return 2
+                }
+
+                return (Invoke-PluriBotEngineFormWrite -PackagePath $SelfPath -PayloadBytes $PayloadBytes -OutputPath $Argument1)
+            }
             '--internal-register-codex' {
                 if (-not (Test-PluriBotCanonicalToken $Argument1) -or $Argument2.Length -ne 0) { return 2 }
                 return (Invoke-PluriBotCodexRegistration -LaunchId $Argument1)
@@ -3072,17 +3150,7 @@ function Invoke-PluriBotPayloadDump {
     $bytes = [IO.File]::ReadAllBytes($BootstrapPath)
     # The framing reading lets a copy whose only problem is mission validation still give up its mission files.
     $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
-    $utf8 = [Text.UTF8Encoding]::new($false, $true)
-    $newline = [string][char]13 + [char]10
-    $lines = $utf8.GetString($bytes).Split($newline, [StringSplitOptions]::None)
-    # Built by concatenation so this payload never contains a literal marker line.
-    $begin = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'BEGIN ===')
-    $end = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'END ===')
-    # The batch stage runs exactly the text between the markers with outer line breaks trimmed plus one CRLF, so the
-    # file still holds the running payload only if that same normalization reproduces the running bytes exactly.
-    $filePayload = ($lines[($begin + 1)..($end - 1)] -join $newline).Trim([char]13, [char]10) + $newline
-    $payload = $utf8.GetString($ExecutingPayloadBytes)
-    if ($identity.Version -ne $script:PluriBotPayloadBootstrapVersion -or $filePayload -cne $payload) {
+    if ($identity.Version -ne $script:PluriBotEngineVersion -or -not (Test-PluriBotFileHoldsPayload -Bytes $bytes -PayloadBytes $ExecutingPayloadBytes)) {
         throw [IO.IOException]::new("The bootstrap file changed after this run started; run it again: $BootstrapPath")
     }
 
@@ -3679,9 +3747,8 @@ function Get-PluriBotTrustMap {
 function Test-PluriBotEngineTrusted {
     param($Identity, [Parameter(Mandatory)]$Trust)
 
-    # A sectioned copy runs on its engine entry; a legacy copy keeps v49's whole-file rule.
+    # A copy runs on its engine entry.
     if ($null -eq $Identity) { return $false }
-    if (-not $Identity.Sectioned) { return Test-PluriBotIdentityTrusted $Identity $Trust }
 
     return $Trust.EngineEntries.ContainsKey([int]$Identity.Version) -and $Trust.EngineEntries[[int]$Identity.Version] -ceq $Identity.EngineSha256
 }
@@ -3690,9 +3757,7 @@ function Get-PluriBotComparableHash {
     param([Parameter(Mandatory)]$Identity)
 
     # Equal-version comparisons use the engine, so copies of one version that differ only in mission or state coexist.
-    if ($Identity.Sectioned) { return 'engine:' + $Identity.EngineSha256 }
-
-    return 'file:' + $Identity.Sha256
+    return 'engine:' + $Identity.EngineSha256
 }
 
 function Test-PluriBotSameVersionConflict {
@@ -3704,7 +3769,6 @@ function Test-PluriBotSameVersionConflict {
 function Assert-PluriBotNewEngineTrust {
     param([Parameter(Mandatory)]$Identity, [Parameter(Mandatory)]$Trust)
 
-    if (-not $Identity.Sectioned) { return }
     if ($Trust.EngineEntries.ContainsKey([int]$Identity.Version)) {
         if ($Trust.EngineEntries[[int]$Identity.Version] -cne $Identity.EngineSha256) { throw [IO.InvalidDataException]::new('Engine checksum collision: this package''s engine differs from the one recorded for its version. The record was preserved.') }
     }
@@ -3732,7 +3796,7 @@ function Assert-PluriBotExecutingLocalIdentity {
 
     if ($Executing.Version -eq $Local.Version -and $Executing.Sha256 -ceq $Local.Sha256) { return 'same' }
     # Another window's state or mission write changes only section bodies, so the launch re-captures the file and continues.
-    if ($Executing.Sectioned -and $Local.Sectioned -and $Executing.Version -eq $Local.Version -and $Executing.EngineSha256 -ceq $Local.EngineSha256) { return 'sections' }
+    if ($Executing.Version -eq $Local.Version -and $Executing.EngineSha256 -ceq $Local.EngineSha256) { return 'sections' }
     if ($Local.Version -gt $Executing.Version -and $null -ne $Canonical -and $Canonical.Version -eq $Local.Version -and $Canonical.PublishedSha256 -ceq $Local.PublishedSha256 -and (Test-PluriBotIdentityTrusted $Canonical $Trust)) { return 'adopted' }
     throw [IO.InvalidDataException]::new('Executing and game-local bootstrap identities disagree without trusted concurrent adoption. No bootstrap trust or executable was changed.')
 }
@@ -3742,7 +3806,6 @@ function Test-PluriBotPublishable {
 
     # Only an unedited DLSS package whose published form matches its version's whole-file record, or that is the first of a new version,
     # may fill the canonical slot.
-    if (-not $Identity.Sectioned) { return Test-PluriBotIdentityTrusted $Identity $Trust }
     if ($Identity.MissionId -cne 'dlss5' -or $null -eq $Identity.State -or $Identity.State.MissionEdited) { return $false }
     if ($Trust.Entries.ContainsKey([int]$Identity.Version)) { return $Trust.Entries[[int]$Identity.Version] -ceq $Identity.PublishedSha256 }
 
@@ -3752,11 +3815,6 @@ function Test-PluriBotPublishable {
 function Get-PluriBotEngineAdmission {
     param([Parameter(Mandatory)]$Identity, [Parameter(Mandatory)]$Trust, $Canonical = $null, $Stage = $null, [ValidateSet('full', 'derive', 'executing-only')][string]$Scope = 'full')
 
-    if (-not $Identity.Sectioned) {
-        if (Test-PluriBotIdentityTrusted $Identity $Trust) { return [pscustomobject]@{ Action = 'trusted'; Reason = '' } }
-
-        return [pscustomobject]@{ Action = 'refuse'; Reason = 'A legacy bootstrap needs its whole-file trust record.' }
-    }
     $version = [int]$Identity.Version
     if ($Trust.EngineEntries.ContainsKey($version)) {
         if ($Trust.EngineEntries[$version] -ceq $Identity.EngineSha256) { return [pscustomobject]@{ Action = 'trusted'; Reason = '' } }
@@ -3771,7 +3829,7 @@ function Get-PluriBotEngineAdmission {
     if ($wholeFile -and $Identity.MissionId -ceq 'dlss5' -and $null -ne $Identity.State -and -not $Identity.State.MissionEdited -and $Trust.Entries[$version] -ceq $Identity.PublishedSha256) { return [pscustomobject]@{ Action = 'derive'; Reason = 'executing copy' } }
     if ($Scope -ceq 'executing-only') { return [pscustomobject]@{ Action = 'refuse'; Reason = 'This package''s engine is not trusted on this machine yet, and it cannot be established while the shared copy is unusable.' } }
     foreach ($source in @($Canonical, $Stage)) {
-        if ($null -ne $source -and $source.Sectioned -and $source.Version -eq $version -and $wholeFile -and $Trust.Entries[$version] -ceq $source.PublishedSha256 -and $source.EngineSha256 -ceq $Identity.EngineSha256) { return [pscustomobject]@{ Action = 'derive'; Reason = 'published copy' } }
+        if ($null -ne $source -and $source.Version -eq $version -and $wholeFile -and $Trust.Entries[$version] -ceq $source.PublishedSha256 -and $source.EngineSha256 -ceq $Identity.EngineSha256) { return [pscustomobject]@{ Action = 'derive'; Reason = 'published copy' } }
     }
     if ($Scope -ceq 'derive') { return [pscustomobject]@{ Action = 'refuse'; Reason = 'This package''s engine is not trusted on this machine yet. Run an unedited published copy of version ' + $version + ' first.' } }
     if (-not $wholeFile -and $version -gt $Trust.Maximum) { return [pscustomobject]@{ Action = 'first-use'; Reason = '' } }
@@ -3788,7 +3846,7 @@ function Invoke-PluriBotEngineAdmission {
     if ($admission.Action -cin @('derive', 'first-use')) { Write-PluriBotEngineTrust $Identity }
     # The whole-file record is written only for an unedited DLSS package, and a version below its maximum is skipped rather than refused.
     $trust = (Read-PluriBotTrustState).Trust
-    if ($RecordWholeFile -and $Identity.Sectioned -and $Identity.MissionId -ceq 'dlss5' -and -not $Identity.State.MissionEdited -and -not $trust.Entries.ContainsKey([int]$Identity.Version) -and $Identity.Version -gt $trust.Maximum) { Write-PluriBotImmutableTrust $Identity }
+    if ($RecordWholeFile -and $Identity.MissionId -ceq 'dlss5' -and -not $Identity.State.MissionEdited -and -not $trust.Entries.ContainsKey([int]$Identity.Version) -and $Identity.Version -gt $trust.Maximum) { Write-PluriBotImmutableTrust $Identity }
 
     return $admission.Action
 }
@@ -3796,10 +3854,7 @@ function Invoke-PluriBotEngineAdmission {
 function Assert-PluriBotExecutingEngineCollisionFree {
     param([Parameter(Mandatory)]$Executing, [Parameter(Mandatory)]$Trust)
 
-    if ($Executing.Sectioned) {
-        if ($Trust.EngineEntries.ContainsKey([int]$Executing.Version) -and -not (Test-PluriBotEngineTrusted $Executing $Trust)) { throw [IO.InvalidDataException]::new('Executing engine checksum differs from its immutable record. A manual edit may have changed machine notes or the package.') }
-    }
-    elseif ($Trust.Entries.ContainsKey([int]$Executing.Version) -and -not (Test-PluriBotIdentityTrusted $Executing $Trust)) { throw [IO.InvalidDataException]::new('Executing bootstrap checksum differs from its immutable record. A residual v22 writer or manual edit may have changed machine notes.') }
+    if ($Trust.EngineEntries.ContainsKey([int]$Executing.Version) -and -not (Test-PluriBotEngineTrusted $Executing $Trust)) { throw [IO.InvalidDataException]::new('Executing engine checksum differs from its immutable record. A manual edit may have changed machine notes or the package.') }
 }
 
 function Get-PluriBotReconciliationDecision {
@@ -3829,7 +3884,7 @@ function Get-PluriBotReconciliationDecision {
     if ($null -eq $Canonical) {
         if ($trustedStage -and $Stage.Version -gt $Executing.Version -and $Stage.Version -gt $Local.Version -and $Stage.Version -eq $Trust.Maximum) { return & $decision 'promote-stage' $Stage }
         if ($publishable) { return & $decision 'seed' $Local 'full' $true }
-        if ($Local.Sectioned -and (Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Stage $stageIdentity).Action -ceq 'first-use') { return & $engineQuestion }
+        if ((Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Stage $stageIdentity).Action -ceq 'first-use') { return & $engineQuestion }
 
         return & $decision 'continue' $Local
     }
@@ -3841,7 +3896,7 @@ function Get-PluriBotReconciliationDecision {
     }
     if ($Canonical.Version -gt $Local.Version) { return & $decision 'adopt' $Canonical }
     if ($Local.Version -gt $Canonical.Version) {
-        $firstUse = $Local.Sectioned -and (Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Canonical $Canonical -Stage $stageIdentity).Action -ceq 'first-use'
+        $firstUse = (Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Canonical $Canonical -Stage $stageIdentity).Action -ceq 'first-use'
         if ($publishable) {
             if ($null -eq $Approval) { return & $decision 'prompt' $Local }
             # A declined promotion refuses a copy without an existing or derivable engine entry, as v49 refuses a declined untrusted one.
@@ -3857,37 +3912,18 @@ function Get-PluriBotReconciliationDecision {
 
         return & $decision 'continue' $Local 'derive'
     }
-    if (-not $publishable -and $Local.Sectioned -and (Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Canonical $Canonical -Stage $stageIdentity).Action -ceq 'first-use') { return & $engineQuestion }
+    if (-not $publishable -and (Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Canonical $Canonical -Stage $stageIdentity).Action -ceq 'first-use') { return & $engineQuestion }
 
     return & $decision 'continue' $Local 'full' $publishable
 }
 
 function Read-PluriBotInstalledBootstrap {
-    param([Parameter(Mandatory)][string]$Path, [switch]$GamePath, [switch]$AllowLegacy)
+    param([Parameter(Mandatory)][string]$Path, [switch]$GamePath)
 
     $snapshot = Get-PluriBotPathSnapshot -Path $Path -GamePath:$GamePath
     $bytes = Read-PluriBotGuardedBytes -Path $Path -Limit 4MB -GamePath:$GamePath
     Assert-PluriBotPathSnapshot $snapshot
-    try { $identity = Get-PluriBotBootstrapIdentity $bytes }
-    catch {
-        if (-not $AllowLegacy) { throw }
-        $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
-        $markers = [regex]::Matches($text, '(?m)^rem DLSS5_BOOTSTRAP_VERSION=([1-9][0-9]*)\r$')
-        $version = 0
-        if ($markers.Count -ne 1 -or -not [int]::TryParse($markers[0].Groups[1].Value, [ref]$version) -or $version -ge 23) { throw [IO.InvalidDataException]::new('Legacy target bootstrap is malformed.') }
-        $literal = '$script:PluriBotPayloadBootstrapVersion = ' + $version + [char]13 + [char]10
-        $begin = '### === POWERSHELL_PAYLOAD_' + 'BEGIN ===' + [char]13 + [char]10
-        $normalized = $text.Replace($begin, $begin + $literal)
-        # The normalized identity supplies the full legacy shape; its hashes, length and bytes are those of the file as it is.
-        $identity = Get-PluriBotBootstrapIdentity ([Text.UTF8Encoding]::new($false, $true).GetBytes($normalized))
-        $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
-        $identity.Version = $version
-        $identity.Sha256 = $sha256
-        $identity.PublishedSha256 = $sha256
-        $identity.Length = $bytes.Length
-        $identity.Bytes = $bytes
-        $identity.PublishedBytes = $bytes
-    }
+    $identity = Get-PluriBotBootstrapIdentity $bytes
     $identity | Add-Member -NotePropertyName Path -NotePropertyValue ([IO.Path]::GetFullPath($Path))
     $identity | Add-Member -NotePropertyName Snapshot -NotePropertyValue $snapshot
 
@@ -3916,7 +3952,7 @@ function Test-PluriBotGateTrusted {
     # A copy an older version just updated passes before its own admission records the engine entry: its published form matches its
     # version's whole-file record, or its entry can be derived from the canonical slot or stage.
     if ((Test-PluriBotEngineTrusted $Local $Trust) -or (Test-PluriBotIdentityTrusted $Local $Trust)) { return $true }
-    if (-not $Local.Sectioned -or $null -eq $State -or $Trust.EngineEntries.ContainsKey([int]$Local.Version)) { return $false }
+    if ($null -eq $State -or $Trust.EngineEntries.ContainsKey([int]$Local.Version)) { return $false }
     $stage = if ($null -ne $State.Stage -and $State.Stage.Kind -ceq 'trusted') { $State.Stage.Identity } else { $null }
 
     return (Get-PluriBotEngineAdmission -Identity $Local -Trust $Trust -Canonical $State.Canonical -Stage $stage -Scope 'derive').Action -ceq 'derive'
@@ -4038,27 +4074,31 @@ function Read-PluriBotStageState {
     $metadataPath = Get-PluriBotStorePath 'updates/stage.json'
     $command = Get-PluriBotPathSnapshot -Path $commandPath -AllowMissing
     $metadata = Get-PluriBotPathSnapshot -Path $metadataPath -AllowMissing
-    if (-not $command.Exists -and -not $metadata.Exists) { return [pscustomobject]@{ Kind = 'absent'; Identity = $null; Metadata = $null; CommandSnapshot = $command; MetadataSnapshot = $metadata } }
+    # Reason says why a stage is blocked, and is null for every other kind.
+    if (-not $command.Exists -and -not $metadata.Exists) { return [pscustomobject]@{ Kind = 'absent'; Reason = $null; Identity = $null; Metadata = $null; CommandSnapshot = $command; MetadataSnapshot = $metadata } }
     $kind = 'blocked'
+    $reason = 'The stage has a staged file but no metadata.'
     $record = $null
     $identity = $null
     try {
         if ($metadata.Exists) { $record = ConvertFrom-PluriBotStageMetadata (Read-PluriBotGuardedBytes -Path $metadataPath -Limit 4096) }
-        if ($null -ne $record -and -not $command.Exists) { $kind = 'metadata-only' }
+        if ($null -ne $record -and -not $command.Exists) { $kind = 'metadata-only'; $reason = $null }
         elseif ($null -ne $record) {
             $identity = Read-PluriBotInstalledBootstrap -Path $commandPath
             if (-not (Test-PluriBotCleanPublishedPackage $identity)) { throw [FormatException]::new('The staged file is not a DLSS package in published form.') }
+            $reason = 'The staged file does not match its metadata.'
             if ($identity.Version -eq $record.Version -and $identity.Sha256 -ceq $record.Sha256) {
                 $kind = if (Test-PluriBotIdentityTrusted $identity $Trust) { 'trusted' } elseif ($Trust.Entries.ContainsKey([int]$identity.Version)) { 'mismatched' } else { 'untrusted' }
+                $reason = $null
             }
         }
     }
-    catch [FormatException] { $kind = 'blocked' }
-    catch [IO.InvalidDataException] { $kind = 'blocked' }
-    catch [Text.DecoderFallbackException] { $kind = 'blocked' }
-    catch [Text.Json.JsonException] { $kind = 'blocked' }
+    catch [FormatException] { $kind = 'blocked'; $reason = $_.Exception.Message }
+    catch [IO.InvalidDataException] { $kind = 'blocked'; $reason = $_.Exception.Message }
+    catch [Text.DecoderFallbackException] { $kind = 'blocked'; $reason = $_.Exception.Message }
+    catch [Text.Json.JsonException] { $kind = 'blocked'; $reason = $_.Exception.Message }
 
-    return [pscustomobject]@{ Kind = $kind; Identity = $identity; Metadata = $record; CommandSnapshot = $command; MetadataSnapshot = $metadata }
+    return [pscustomobject]@{ Kind = $kind; Reason = $reason; Identity = $identity; Metadata = $record; CommandSnapshot = $command; MetadataSnapshot = $metadata }
 }
 
 function Remove-PluriBotStageState {
@@ -4305,7 +4345,7 @@ function Write-PluriBotEngineTrust {
     param([Parameter(Mandatory)]$Identity)
 
     # Only an engine of the same version records its own entry, so no version ever records engine trust for another.
-    if (-not $Identity.Sectioned -or $Identity.Version -ne $script:PluriBotPayloadBootstrapVersion -or $Identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [InvalidOperationException]::new('Only the running engine records its own engine entry.') }
+    if ($Identity.Version -ne $script:PluriBotEngineVersion -or $Identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [InvalidOperationException]::new('Only the running engine records its own engine entry.') }
     if (-not $script:PluriBotHeldLocks.ContainsKey((Get-PluriBotStorePath '.bootstrap.lock'))) { throw [InvalidOperationException]::new('Checksum writes require the bootstrap lock before the notes mutex.') }
     Invoke-PluriBotMachineNotesLocked -MutexName 'Local\DLSS5-ADDER-MACHINE-NOTES' -Timeout ([TimeSpan]::FromSeconds(10)) -Action {
         $state = Read-PluriBotTrustState
@@ -4383,7 +4423,7 @@ function Test-PluriBotEngineOnlyUpdate {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
 
     # From v59 an edited DLSS copy keeps its mission and takes only the release's engine; every other update replaces the whole file.
-    if (-not $Local.Sectioned -or -not $Chosen.Sectioned -or $null -eq $Local.State -or $Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
+    if ($null -eq $Local.State -or $Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
 
     return -not (Test-PluriBotLocalMissionPublished $Local $Trust)
 }
@@ -4391,15 +4431,14 @@ function Test-PluriBotEngineOnlyUpdate {
 function New-PluriBotUpdatedCopyBytes {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
 
-    if (-not $Chosen.Sectioned) { return ,([byte[]]$Chosen.Bytes) }
     $missionPublished = Test-PluriBotLocalMissionPublished $Local $Trust
     $engineOnly = Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust
     $fromMission = $null
-    if ($Local.Sectioned -and $null -ne $Local.State) {
+    if ($null -ne $Local.State) {
         if ($Local.State.MissionEdited) { $fromMission = $Local.State.ReplacedMissionHash }
         elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
     }
-    $pending = if ($Local.Sectioned -and $null -ne $Local.State) { $Local.State.Update } else { $null }
+    $pending = if ($null -ne $Local.State) { $Local.State.Update } else { $null }
     if ($engineOnly) {
         # The kept mission keeps its edit marker and the mission it replaced. The release's mission is offered unless it is that same mission.
         $replaced = $Local.State.ReplacedMissionHash
@@ -4419,7 +4458,7 @@ function New-PluriBotUpdatedCopyBytes {
         $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -ReplacedEdit ($pending.ReplacedEdit -or $record.ReplacedEdit) -BackupSha256 $backupSha256
     }
     # Test records travel with the copy across the update; they name their mission hash, so a replaced mission's records stop matching.
-    $records = if ($Local.Sectioned) { Get-PluriBotStateRecords $Local.State } else { [object[]]@() }
+    $records = Get-PluriBotStateRecords $Local.State
     $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $false; ReplacedMissionHash = $null; Update = $record; Records = $records }
 
     return ,(Set-PluriBotPackageSections -Bytes $Chosen.PublishedBytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) }))
@@ -4445,7 +4484,7 @@ function Invoke-PluriBotPackageCheck {
     if (-not (Test-PluriBotPackageCheckPath $Path)) { [Console]::WriteLine('package check: refused: the path is not a package check file in the updates folder.'); return 6 }
     try {
         $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Path)) -Strict
-        if ($identity.Version -ne $script:PluriBotPayloadBootstrapVersion -or -not $identity.Sectioned -or $identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { [Console]::WriteLine('package check: refused: the file does not carry this engine.'); return 6 }
+        if ($identity.Version -ne $script:PluriBotEngineVersion -or $identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { [Console]::WriteLine('package check: refused: the file does not carry this engine.'); return 6 }
     }
     catch { [Console]::WriteLine('package check: refused: ' + (Get-PluriBotInnermostMessage $_.Exception).Replace([string][char]13, ' ').Replace([string][char]10, ' ')); return 6 }
     [Console]::WriteLine('package check: accepted')
@@ -4462,7 +4501,7 @@ function Invoke-PluriBotReleaseCheck {
     # release's, as in an adoption, it reads the copy itself; otherwise the release's published form, already trusted, runs from a scratch
     # folder on a scratch copy, so the check does not depend on which file holds the release while the update is decided.
     $refused = 'version ' + $Chosen.Version + '''s engine did not accept this copy''s edited mission: '
-    if ($Chosen.Version -eq $script:PluriBotPayloadBootstrapVersion -and $Chosen.EngineSha256 -ceq $script:PluriBotExecutingEngineSha256) {
+    if ($Chosen.Version -eq $script:PluriBotEngineVersion -and $Chosen.EngineSha256 -ceq $script:PluriBotExecutingEngineSha256) {
         try { $null = Get-PluriBotBootstrapIdentity -Bytes $Bytes -Strict }
         catch { return $refused + (Get-PluriBotInnermostMessage $_.Exception) }
 
@@ -4525,7 +4564,7 @@ function Get-PluriBotCopyUpdatePlan {
 
     if ($IsSlot) { return [pscustomobject]@{ Skip = $false; Backup = $false; KeepBackup = $false; Reason = ''; EngineOnly = $false; Bytes = $null } }
     $edited = -not (Test-PluriBotLocalMissionPublished $Local $Trust)
-    $pending = $Local.Sectioned -and $null -ne $Local.State -and $null -ne $Local.State.Update -and $Local.State.Update.ReplacedEdit
+    $pending = $null -ne $Local.State -and $null -ne $Local.State.Update -and $Local.State.Update.ReplacedEdit
     # The .bkp belongs to the edit the pending update replaced, so a copy edited again since has nowhere safe to keep its new edit,
     # and an engine-only record would drop the pending one's account of that .bkp.
     if ($pending -and $edited) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'This copy was edited after an update that replaced an earlier edit, and that update is not yet acknowledged, so the next update was not applied. Open DLSS5-ADDER.cmd, read what the what''s-changed box says about the earlier edit, acknowledge the box, then run it again.' } }
@@ -4608,8 +4647,8 @@ function Invoke-PluriBotBootstrapAdoption {
         catch [IO.InvalidDataException] { return 2 }
         $candidate = Read-PluriBotInstalledBootstrap -Path $CandidatePath
         if ($candidate.Sha256 -cne $ExpectedHash) { throw [IO.InvalidDataException]::new('Approved candidate hash differs from its bytes.') }
-        if (-not $candidate.Sectioned -or -not (Test-PluriBotCleanPublishedPackage $candidate)) { throw [IO.InvalidDataException]::new('The candidate must be a DLSS package in published form.') }
-        $local = Read-PluriBotInstalledBootstrap -Path $TargetPath -GamePath -AllowLegacy
+        if (-not (Test-PluriBotCleanPublishedPackage $candidate)) { throw [IO.InvalidDataException]::new('The candidate must be a DLSS package in published form.') }
+        $local = Read-PluriBotInstalledBootstrap -Path $TargetPath -GamePath
         $previousVersion = $local.Version
         if ($local.Version -gt $candidate.Version -or (Test-PluriBotSameVersionConflict $local $candidate)) { throw [IO.InvalidDataException]::new('Candidate is stale or conflicts with the target version.') }
         $isSlot = [string]::Equals([IO.Path]::GetFullPath($TargetPath), (Get-PluriBotStorePath 'DLSS5-ADDER.cmd'), [StringComparison]::OrdinalIgnoreCase)
@@ -4682,9 +4721,7 @@ function Request-PluriBotLocalPromotion {
 
         return Read-PluriBotConfirmation -Question $question -Accept 'Trust this engine' -Cancel 'Do not trust it'
     }
-    $hash = if ($Identity.Sectioned) { $Identity.PublishedSha256 } else { $Identity.Sha256 }
-
-    return Read-PluriBotConfirmation -Question "Promote game-local DLSS5-ADDER.cmd version $($Identity.Version) with SHA-256 $hash to the shared AppData canonical bootstrap?" -Accept 'Promote it' -Cancel 'Do not promote it'
+    return Read-PluriBotConfirmation -Question "Promote game-local DLSS5-ADDER.cmd version $($Identity.Version) with SHA-256 $($Identity.PublishedSha256) to the shared AppData canonical bootstrap?" -Accept 'Promote it' -Cancel 'Do not promote it'
 }
 
 function Show-PluriBotCanonicalRecovery {
@@ -4927,7 +4964,7 @@ function Invoke-PluriBotStartupReconciliation {
             $relation = Assert-PluriBotExecutingLocalIdentity -Executing $Executing -Local $local -Canonical $state.Canonical -Trust $state.Machine.Trust
             if ($relation -ceq 'sections') { $Executing = Update-PluriBotCapturedIdentity -Local $local }
             # Derivation runs before the approval stamp, so recording a derived entry never invalidates an open approval.
-            if ($local.Sectioned -and $local.Version -eq $Executing.Version -and -not $state.CanonicalMalformed -and -not (Test-PluriBotEngineTrusted $local $state.Machine.Trust)) {
+            if ($local.Version -eq $Executing.Version -and -not $state.CanonicalMalformed -and -not (Test-PluriBotEngineTrusted $local $state.Machine.Trust)) {
                 $pre = Get-PluriBotEngineAdmission -Identity $local -Trust $state.Machine.Trust -Canonical $state.Canonical -Stage (Get-PluriBotActiveStageIdentity -State $state -Reexecuted $reexecuted) -Scope 'derive'
                 if ($pre.Action -ceq 'derive') { Write-PluriBotEngineTrust $local; $state = Read-PluriBotSharedBootstrapState -AllowMalformedCanonical }
             }
@@ -5089,7 +5126,7 @@ function Read-PluriBotGithubResponse {
     $request.Headers.Add('Accept', 'application/vnd.github+json')
     # Both revision parsers require history, which the 2026 API removes.
     $request.Headers.Add('X-GitHub-Api-Version', '2022-11-28')
-    $request.Headers.Add('User-Agent', 'DLSS5-ADDER/' + $script:PluriBotPayloadBootstrapVersion)
+    $request.Headers.Add('User-Agent', 'DLSS5-ADDER/' + $script:PluriBotEngineVersion)
     $cancel = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(15))
     $response = $null
     try {
@@ -5749,7 +5786,7 @@ function Invoke-PluriBotBackgroundFetch {
         $channel = Open-PluriBotChannel $LaunchId
         $inventory = Get-PluriBotChannelInventory -Path $channel.Path -LaunchId $LaunchId
         $initial = Read-PluriBotChannelStatus $channel
-        if ($initial['state'] -cne 'pending' -or $initial['current_version'] -ne $script:PluriBotPayloadBootstrapVersion -or $null -ne $inventory.Token) { return 2 }
+        if ($initial['state'] -cne 'pending' -or $initial['current_version'] -ne $script:PluriBotEngineVersion -or $null -ne $inventory.Token) { return 2 }
         $validatedInitial = $true
         $remote = $null
         try {
@@ -6768,7 +6805,7 @@ function Invoke-PluriBotNotesValidation {
     # Game notes that do not exist are their own outcome, missing, since a task session never creates them and its end reads none; only a
     # snapshot that positively finds no file reports it, and a path that cannot be inspected is damage.
     $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath)) -Strict
-    if ($identity.Version -ne $script:PluriBotPayloadBootstrapVersion -or $identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [IO.InvalidDataException]::new('The bootstrap file changed after this run started; nothing was checked.') }
+    if ($identity.Version -ne $script:PluriBotEngineVersion -or $identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [IO.InvalidDataException]::new('The bootstrap file changed after this run started; nothing was checked.') }
     if (-not (Test-PluriBotEngineTrusted $identity (Read-PluriBotTrustState).Trust)) { throw [IO.InvalidDataException]::new('This copy''s engine is not trusted on this machine, so nothing was checked.') }
     try {
         $report = $null
@@ -6807,7 +6844,7 @@ function Invoke-PluriBotLocationSet {
     # The agent's write channel: transaction_status only, in the record of this copy's folder, under that location's mutex. It verifies engine
     # trust read-only, never creates a record, and takes neither the bootstrap lock nor the single-instance guard.
     $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($UpdaterPath))
-    if (-not $identity.Sectioned -or $identity.Version -ne $script:PluriBotPayloadBootstrapVersion -or $identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [IO.InvalidDataException]::new('The bootstrap file changed after this run started; the marker was not recorded.') }
+    if ($identity.Version -ne $script:PluriBotEngineVersion -or $identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [IO.InvalidDataException]::new('The bootstrap file changed after this run started; the marker was not recorded.') }
     if (-not (Test-PluriBotEngineTrusted $identity (Read-PluriBotTrustState).Trust)) { throw [IO.InvalidDataException]::new('This copy''s engine is not trusted on this machine, so the marker was not recorded.') }
     try { $location = Get-PluriBotLocationIdentity -PackagePath $UpdaterPath }
     catch [InvalidOperationException] { throw [IO.InvalidDataException]::new('The marker was not recorded: ' + $_.Exception.Message) }
@@ -7539,7 +7576,7 @@ function Prepare-PluriBotAgentNotification {
         $collision = $script:PluriBotStartup.CollisionData
         return "DLSS 5 ADDER staged-file integrity warning: staged version $($collision.Version) does not match trusted SHA-256 $($collision.TrustedSha256). Staged SHA-256: $($collision.StagedSha256). The candidate was not activated and remains at the staged path. Follow the printed move-aside instructions before update discovery can continue."
     }
-    try { $script:PluriBotChannel = New-PluriBotLaunchChannel -CurrentVersion $script:PluriBotPayloadBootstrapVersion }
+    try { $script:PluriBotChannel = New-PluriBotLaunchChannel -CurrentVersion $script:PluriBotEngineVersion }
     catch {
         $diagnostic = 'Background update check unavailable: notification channel setup failed. Trusted local setup can continue.'
         [Console]::WriteLine($diagnostic)
@@ -7712,6 +7749,22 @@ function Read-PluriBotConfirmation {
     return (Read-PluriBotChoice -Prompt $Question -Choices $choices -Initial 1 -EscapeValue 'cancel').Value -ceq 'accept'
 }
 
+function Test-PluriBotFileHoldsPayload {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes, [Parameter(Mandatory)][byte[]]$PayloadBytes)
+
+    # The batch stage runs exactly the text between the payload markers with outer line breaks trimmed plus one CRLF, so a file still
+    # holds the running payload only if that same normalization reproduces the running bytes exactly.
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $newline = [string][char]13 + [char]10
+    $lines = $utf8.GetString($Bytes).Split($newline, [StringSplitOptions]::None)
+    $begin = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'BEGIN ===')
+    $end = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'END ===')
+    if ($begin -lt 0 -or $end -le $begin) { return $false }
+    $filePayload = ($lines[($begin + 1)..($end - 1)] -join $newline).Trim([char]13, [char]10) + $newline
+
+    return $filePayload -ceq $utf8.GetString($PayloadBytes)
+}
+
 function Get-PluriBotRunningEngineSha256 {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][byte[]]$PayloadBytes)
 
@@ -7719,18 +7772,136 @@ function Get-PluriBotRunningEngineSha256 {
     try {
         $bytes = [IO.File]::ReadAllBytes($Path)
         $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
-        if (-not $identity.Sectioned -or $identity.Version -ne $script:PluriBotPayloadBootstrapVersion) { return $null }
-        $utf8 = [Text.UTF8Encoding]::new($false, $true)
-        $newline = [string][char]13 + [char]10
-        $lines = $utf8.GetString($bytes).Split($newline, [StringSplitOptions]::None)
-        $begin = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'BEGIN ===')
-        $end = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'END ===')
-        $filePayload = ($lines[($begin + 1)..($end - 1)] -join $newline).Trim([char]13, [char]10) + $newline
-        if ($filePayload -cne $utf8.GetString($PayloadBytes)) { return $null }
+        if ($identity.Version -ne $script:PluriBotEngineVersion -or -not (Test-PluriBotFileHoldsPayload -Bytes $bytes -PayloadBytes $PayloadBytes)) { return $null }
 
         return $identity.EngineSha256
     }
     catch { return $null }
+}
+
+function Test-PluriBotEngineFormFile {
+    param([Parameter(Mandatory)][string]$Path, [switch]$LineFeedOnly)
+
+    # A file that cannot be read or parsed is not an engine form; the launch that follows reports what is wrong with it. -LineFeedOnly
+    # asks instead whether the file is an engine form whose every line ending was converted to a bare LF.
+    try {
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+        $newline = if ($LineFeedOnly) { [string][char]10 } else { [string][char]13 + [char]10 }
+        # An engine form's MISSION section is empty, so a file whose MISSION begin marker is not directly followed by its end marker, as
+        # every launchable package's is not, is ruled out without a full parse on each launch.
+        if (-not $text.Contains('### === DLSS5_SECTION_' + 'MISSION_BEGIN ===' + $newline + '### === DLSS5_SECTION_' + 'MISSION_END ===', [StringComparison]::Ordinal)) { return $false }
+        if ($LineFeedOnly) {
+            if ([Array]::IndexOf($bytes, [byte]13) -ge 0) { return $false }
+            $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text.Replace([string][char]10, [string][char]13 + [char]10))
+        }
+        $null = Get-PluriBotBootstrapIdentity -Bytes $bytes -EngineForm
+
+        return $true
+    }
+    catch { return $false }
+}
+
+function ConvertTo-PluriBotEngineFormBytes {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
+
+    # The engine form of a package: every section body and the build mark removed, which leaves exactly the hashed engine text.
+    $identity = Get-PluriBotBootstrapIdentity -Bytes $Bytes
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $newline = [string][char]13 + [char]10
+    $lines = $utf8.GetString($Bytes).Split($newline, [StringSplitOptions]::None)
+    $begin = [Array]::IndexOf($lines, '### === POWERSHELL_PAYLOAD_' + 'BEGIN ===')
+    $drop = [Collections.Generic.HashSet[int]]::new()
+    foreach ($section in (Get-PluriBotSectionLayout -Lines $lines -Begin $begin)) { for ($index = $section.Start + 1; $index -lt $section.End; $index++) { $null = $drop.Add($index) } }
+    for ($index = 0; $index -lt $begin; $index++) { if ($lines[$index].StartsWith($script:PluriBotBuildMarkPrefix, [StringComparison]::Ordinal)) { $null = $drop.Add($index) } }
+    $kept = [string[]]@(for ($index = 0; $index -lt $lines.Count; $index++) { if (-not $drop.Contains($index)) { $lines[$index] } })
+    $result = $utf8.GetBytes([string]::Join($newline, $kept))
+    $form = Get-PluriBotBootstrapIdentity -Bytes $result -EngineForm
+    if ($form.Sha256 -cne $identity.EngineSha256) { throw [InvalidOperationException]::new('The engine form does not hash to the package''s engine hash.') }
+
+    return ,$result
+}
+
+function Write-PluriBotNewOutputFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][byte[]]$Bytes)
+
+    # Writes a file that must not exist yet into an existing folder; a failed write removes what it created.
+    $target = [IO.Path]::GetFullPath($Path)
+    $parent = Split-Path -Parent $target
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { throw [IO.DirectoryNotFoundException]::new('The output folder does not exist: ' + $parent) }
+    if (Test-Path -LiteralPath $target) { throw [IO.IOException]::new('The output file already exists: ' + $target + '. Nothing was written.') }
+    # CreateNew still refuses a file that appears after the check above.
+    $stream = [IO.FileStream]::new($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    $written = $false
+    try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true); $written = $true }
+    finally {
+        $stream.Dispose()
+        if (-not $written) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
+    }
+
+    return $target
+}
+
+function Read-PluriBotMissionFolder {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # A mission folder holds its mission files at its top level and nothing else.
+    $folder = [IO.Path]::GetFullPath($Path)
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw [IO.DirectoryNotFoundException]::new('The mission folder does not exist: ' + $folder) }
+    $files = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+    $total = 0
+    foreach ($entry in @(Get-ChildItem -LiteralPath $folder -Force | Sort-Object Name)) {
+        if ($entry.PSIsContainer) { throw [FormatException]::new('A mission folder holds no folders: ' + $entry.Name) }
+        if (-not (Test-PluriBotMissionFileName $entry.Name)) { throw [FormatException]::new('Mission file name is invalid: ' + $entry.Name) }
+        $total += $entry.Length
+        if ($total -gt 4MB) { throw [FormatException]::new('The mission files exceed the package size bound.') }
+        $files[$entry.Name] = [IO.File]::ReadAllBytes($entry.FullName)
+    }
+    if (-not $files.Contains('PROJECT.json')) { throw [FormatException]::new('The mission folder has no PROJECT.json.') }
+
+    return $files
+}
+
+function Invoke-PluriBotAssembly {
+    param([Parameter(Mandatory)][string]$EnginePath, [Parameter(Mandatory)][byte[]]$PayloadBytes, [Parameter(Mandatory)][string]$MissionFolder, [Parameter(Mandatory)][ValidateSet('release', 'dev', 'local')][string]$Kind, [Parameter(Mandatory)][string]$OutputPath)
+
+    # Assembly is a pure function of the engine bytes, the mission files and the arguments: it reads no trust, takes no guard and writes
+    # nothing but its output. It embeds the mission with an empty STATE section, sets the mark a dev or local build carries, and confirms
+    # the result with the strict identity check.
+    $engineBytes = [IO.File]::ReadAllBytes($EnginePath)
+    $engine = Get-PluriBotBootstrapIdentity -Bytes $engineBytes -EngineForm
+    if ($engine.Version -ne $script:PluriBotEngineVersion -or -not (Test-PluriBotFileHoldsPayload -Bytes $engineBytes -PayloadBytes $PayloadBytes)) { throw [IO.InvalidDataException]::new('The engine file changed after this run started; run it again.') }
+    $files = Read-PluriBotMissionFolder $MissionFolder
+    $bytes = Set-PluriBotPackageSections -Bytes $engineBytes -Bodies ([ordered]@{ 'MISSION' = (ConvertTo-PluriBotMissionBody $files); 'STATE' = [string[]]@() })
+    $mark = if ($Kind -ceq 'release') { $null } else { $Kind }
+    if ($null -ne $mark) {
+        $utf8 = [Text.UTF8Encoding]::new($false, $true)
+        $newline = [string][char]13 + [char]10
+        $lines = [Collections.Generic.List[string]]::new([string[]]$utf8.GetString($bytes).Split($newline, [StringSplitOptions]::None))
+        $declaration = $lines.FindIndex([Predicate[string]]{ param($line) $line.StartsWith($script:PluriBotBatchVersionPrefix, [StringComparison]::Ordinal) })
+        $lines.Insert($declaration + 1, $script:PluriBotBuildMarkPrefix + '=' + $mark)
+        $bytes = $utf8.GetBytes([string]::Join($newline, $lines))
+    }
+    $package = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict
+    if ($package.EngineSha256 -cne $engine.Sha256 -or $package.Sha256 -cne $package.PublishedSha256 -or $package.Mark -cne $mark -or $package.MissionSha256 -cne (Get-PluriBotMissionHash $files)) { throw [InvalidOperationException]::new('The assembled package does not carry this engine and mission in published form.') }
+    $target = Write-PluriBotNewOutputFile -Path $OutputPath -Bytes $bytes
+    [Console]::Out.WriteLine("assembled $Kind package $target sha256 $($package.Sha256) engine $($package.EngineSha256) mission $($package.MissionSha256)")
+
+    return 0
+}
+
+function Invoke-PluriBotEngineFormWrite {
+    param([Parameter(Mandatory)][string]$PackagePath, [Parameter(Mandatory)][byte[]]$PayloadBytes, [Parameter(Mandatory)][string]$OutputPath)
+
+    # Any package writes the engine it runs, without marks, so a local build needs only the game copy.
+    $bytes = [IO.File]::ReadAllBytes($PackagePath)
+    $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
+    if ($identity.Version -ne $script:PluriBotEngineVersion -or -not (Test-PluriBotFileHoldsPayload -Bytes $bytes -PayloadBytes $PayloadBytes)) { throw [IO.InvalidDataException]::new('The package changed after this run started; run it again.') }
+    $form = ConvertTo-PluriBotEngineFormBytes $bytes
+    $target = Write-PluriBotNewOutputFile -Path $OutputPath -Bytes $form
+    [Console]::Out.WriteLine("wrote the engine form $target sha256 $($identity.EngineSha256)")
+
+    return 0
 }
 
 function Get-PluriBotExpectationToken {
@@ -8229,8 +8400,7 @@ function Write-PluriBotChangesBox {
             return
         }
         Write-PluriBotLine ('  Updated from version {0} to version {1}.' -f $update.FromVersion, $Identity.Version)
-        $missionLine = if ($update.FromVersion -lt $script:PluriBotFirstSectionedVersion) { '  New mission content: the previous version had none.' }
-        elseif ($null -eq $update.FromMissionHash) { '  Whether the mission changed is unknown: the previous published mission is not known.' }
+        $missionLine = if ($null -eq $update.FromMissionHash) { '  Whether the mission changed is unknown: the previous published mission is not known.' }
         elseif ($update.FromMissionHash -cne $Identity.MissionSha256) { '  THE MISSION CHANGED. Review it before arming.' }
         else { '  The mission did not change.' }
         Write-PluriBotLine $missionLine
@@ -8869,7 +9039,7 @@ function Get-PluriBotOfferedReleaseSlot {
     $unavailable = 'The release''s mission is not available from the shared AppData copy any more: '
     if ($State.RemoteUnavailable -or $State.CanonicalMalformed -or $null -eq $State.Canonical) { throw [InvalidOperationException]::new($unavailable + 'the shared copy cannot be read. Nothing was changed.') }
     $slot = $State.Canonical
-    if (-not $slot.Sectioned -or $slot.Version -ne $Current.Version -or $slot.EngineSha256 -cne $Current.EngineSha256) { throw [InvalidOperationException]::new($unavailable + 'it holds version ' + $slot.Version + ' now. The next update offers its mission. Nothing was changed.') }
+    if ($slot.Version -ne $Current.Version -or $slot.EngineSha256 -cne $Current.EngineSha256) { throw [InvalidOperationException]::new($unavailable + 'it holds version ' + $slot.Version + ' now. The next update offers its mission. Nothing was changed.') }
     if ($slot.MissionSha256 -cne $Offered) { throw [InvalidOperationException]::new($unavailable + 'it holds another mission now. Nothing was changed.') }
 
     return $slot
@@ -10151,8 +10321,23 @@ try {
     $launch = Resolve-PluriBotLaunchArguments -Tokens $tokens
     $mode = $launch.Mode
     $internalMode = $mode.StartsWith('--internal-', [StringComparison]::Ordinal) -and $mode -cnotin $script:PluriBotPackageItems
-    if ($internalMode) {
-        $processExitCode = Invoke-PluriBotInternalDispatch -Mode $mode -Argument1 $launch.Argument1 -Argument2 $launch.Argument2 -ExtraArgument $launch.ExtraArgument -ArgumentCount $launch.ArgumentCount
+    # The engine form runs only assembly, and assembly runs only from the engine form.
+    $selfEngineForm = Test-PluriBotEngineFormFile $SelfPath
+    if (-not $selfEngineForm -and (Test-PluriBotEngineFormFile $SelfPath -LineFeedOnly)) {
+        # Refused before any mode runs, so the line-ending repair never takes a guard or a lock for a file that is not a package.
+        [Console]::Error.WriteLine('This file is the engine file with its CRLF line endings converted to LF, as an editor or a checkout without the byte-exact attribute does: restore it from its release or join it again. Nothing was written.')
+        $processExitCode = 2
+    }
+    elseif ($selfEngineForm -and $mode -cne '--internal-assemble') {
+        [Console]::Error.WriteLine($script:PluriBotEngineFormMessage)
+        $processExitCode = 2
+    }
+    elseif (-not $selfEngineForm -and $mode -ceq '--internal-assemble') {
+        [Console]::Error.WriteLine('Only the engine file assembles packages: write it from this package with --internal-write-engine "output file", then run --internal-assemble from that file. Nothing was written.')
+        $processExitCode = 2
+    }
+    elseif ($internalMode) {
+        $processExitCode = Invoke-PluriBotInternalDispatch -Mode $mode -Argument1 $launch.Argument1 -Argument2 $launch.Argument2 -Argument3 $launch.Argument3 -ExtraArgument $launch.ExtraArgument -ArgumentCount $launch.ArgumentCount -PayloadBytes $executingPayloadBytes
     }
     elseif ($mode -ceq '--dump-payload') {
         $processExitCode = Invoke-PluriBotPayloadDump -BootstrapPath $SelfPath -ExecutingPayloadBytes $executingPayloadBytes -OutputDirectory $launch.Argument1 -Argument2 $launch.Argument2 -ExtraArgument $launch.ExtraArgument
@@ -10169,7 +10354,7 @@ try {
         if ($request.Kind -cin @('task', 'menu')) { Set-PluriBotLaunchOverrides $launch }
         try { $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($SelfPath)) -Strict }
         catch [FormatException], [Text.Json.JsonException], [Text.DecoderFallbackException] { throw [IO.InvalidDataException]::new("This DLSS5-ADDER.cmd is damaged: $($_.Exception.Message) Restore $SelfPath.bkp or download the published file again.") }
-        if ($script:PluriBotExecutingIdentity.Version -ne $script:PluriBotPayloadBootstrapVersion -or $script:PluriBotExecutingIdentity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw 'Executing payload and source versions disagree.' }
+        if ($script:PluriBotExecutingIdentity.Version -ne $script:PluriBotEngineVersion -or $script:PluriBotExecutingIdentity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw 'Executing payload and source versions disagree.' }
         $processExitCode = Invoke-PluriBotPackage -SelfPath $SelfPath -Request $request
     }
 }

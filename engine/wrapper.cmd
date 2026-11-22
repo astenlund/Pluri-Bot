@@ -14,7 +14,7 @@ set "PLURI_BOT_INPUT_%PLURI_BOT_INPUT_COUNT%=%~1"
 shift
 goto pluri_bot_collect_arguments
 :pluri_bot_arguments_ready
-rem DLSS5_BOOTSTRAP_VERSION=67
+rem PLURI_BOT_ENGINE_VERSION=1
 where pwsh.exe >nul 2>nul
 if errorlevel 1 exit /b 1
 set "PLURI_BOT_NONCE="
