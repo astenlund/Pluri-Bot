@@ -5,7 +5,7 @@ Pluri-Bot is the engine of a composable AI bootstrap for Windows: one self-conta
 This repository holds the engine source and the hello-world mission, from which each release builds:
 
 - `engine.cmd`, the engine file, which holds no mission and, from v1, only assembles packages, and whose SHA-256 is the engine hash of every package built from it;
-- `DLSS5-ADDER.cmd`, the hello-world base, a harmless starting package for a new mission.
+- `Pluri-Bot.cmd` (from v1; `legacy-v67` published it as `DLSS5-ADDER.cmd`), the hello-world base, a harmless starting package for a new mission.
 
 [DLSS5-Bot](https://github.com/astenlund/DLSS5-Bot), the DLSS 5 mission, vendors this engine. Descendants may take the Foo-Bot form.
 

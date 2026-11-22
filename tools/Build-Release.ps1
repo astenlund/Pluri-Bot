@@ -23,8 +23,8 @@ if ($ReleaseCandidate.Length -gt 0) {
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $engine = Join-Path $OutputDirectory 'engine.cmd'
-# The engine still runs a package only under the name DLSS5-ADDER.cmd, so the base keeps it until the engine enforces each mission's name.
-$base = Join-Path $OutputDirectory 'DLSS5-ADDER.cmd'
+# The base carries the file name its mission declares, the name the engine runs it under.
+$base = Join-Path $OutputDirectory 'Pluri-Bot.cmd'
 foreach ($stale in @($base, ($base + '.sha256'), ($engine + '.sha256'), (Join-Path $OutputDirectory 'build-record.json'))) { Remove-Item -LiteralPath $stale -Force -ErrorAction SilentlyContinue }
 & (Join-Path $PSScriptRoot 'Join-Engine.ps1') -Output $engine
 $null = & (Join-Path $PSScriptRoot 'Invoke-EngineAssembly.ps1') -Engine $engine -Mission (Join-Path $repository 'missions\hello-world') -Kind $kind -Output $base
@@ -33,7 +33,7 @@ $engineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::Hash
 $baseIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($base)) -Strict
 $expectedMark = if ($kind -ceq 'release') { $null } else { $kind }
 if ($baseIdentity.EngineSha256 -cne $engineSha256) { throw "The base engine $($baseIdentity.EngineSha256) differs from the engine file $engineSha256." }
-if ($baseIdentity.Sha256 -cne $baseIdentity.PublishedSha256 -or $baseIdentity.MissionId -cne 'hello-world' -or $baseIdentity.Mark -cne $expectedMark) { throw "The base is not a published hello-world package of the $kind kind." }
+if ($baseIdentity.Sha256 -cne $baseIdentity.PublishedSha256 -or $baseIdentity.MissionId -cne 'hello-world' -or $baseIdentity.PackageFile -cne [IO.Path]::GetFileName($base) -or $baseIdentity.Mark -cne $expectedMark) { throw "The base is not a published hello-world package of the $kind kind." }
 $utf8 = [Text.UTF8Encoding]::new($false)
 foreach ($file in @(@($engine, $engineSha256), @($base, $baseIdentity.Sha256))) {
     [IO.File]::WriteAllText($file[0] + '.sha256', $file[1] + '  ' + [IO.Path]::GetFileName($file[0]) + "`n", $utf8)

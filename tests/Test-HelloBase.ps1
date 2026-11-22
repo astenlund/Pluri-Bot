@@ -1,4 +1,4 @@
-param([string]$Base = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'))
+param([string]$Base = (Join-Path $PSScriptRoot '..\build\Pluri-Bot.cmd'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 $scratchRoot = Join-Path ([IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/test-runs'))) ('hello-base-' + [Guid]::NewGuid().ToString('N'))
 $store = Join-Path $scratchRoot 'localappdata'
 $folder = Join-Path $scratchRoot 'hello'
-$package = Join-Path $folder 'DLSS5-ADDER.cmd'
-New-Item -ItemType Directory -Force (Join-Path $store 'DLSS5-ADDER'), $folder | Out-Null
+$package = Join-Path $folder 'Pluri-Bot.cmd'
+New-Item -ItemType Directory -Force (Join-Path $store 'Pluri-Bot'), $folder | Out-Null
 Copy-Item -LiteralPath $Base -Destination $package
 
 function Invoke-Launch([string[]]$Arguments) {

@@ -1,5 +1,5 @@
 param(
-    [string]$UpdaterPath = (Join-Path $PSScriptRoot '..\build\DLSS5-ADDER.cmd'),
+    [string]$UpdaterPath = (Join-Path $PSScriptRoot '..\build\Pluri-Bot.cmd'),
     # The engine file the base was assembled from; by default the one built beside it.
     [string]$EnginePath = '',
     [string]$MissionPath = (Join-Path $PSScriptRoot '..\missions\hello-world')
@@ -142,7 +142,7 @@ function New-PluriBotIsolatedLaunchFixture {
     New-Item -ItemType Directory -Force $game, $localAppData, $stubRoot | Out-Null
     # The DLSS mission's target asks for a game executable within two folder levels; one in a subfolder leaves the top-level fingerprint unchanged.
     if ($GameDirectory.Length -eq 0) { New-PluriBotTargetExecutable $game }
-    $updater = Join-Path $game 'DLSS5-ADDER.cmd'
+    $updater = Join-Path $game 'Pluri-Bot.cmd'
     Copy-Item -LiteralPath $UpdaterPath -Destination $updater
     $stub = Join-Path $stubRoot 'claude.cmd'
     $body = @('@echo off') + $StubBody + @('exit /b %ERRORLEVEL%')
@@ -152,9 +152,9 @@ function New-PluriBotIsolatedLaunchFixture {
         Root = $root
         Game = $game
         Updater = $updater
-        GameNotesPath = Join-Path $game 'DLSS5-ADDER.md'
+        GameNotesPath = Join-Path $game 'DLSS5-Bot.md'
         LocalAppData = $localAppData
-        MachineDirectory = Join-Path $localAppData 'DLSS5-ADDER'
+        MachineDirectory = Join-Path $localAppData 'Pluri-Bot'
         StubRoot = $stubRoot
         Stub = $stub
     }
@@ -260,7 +260,7 @@ function Invoke-PluriBotPackageInteraction {
     $root = Join-Path $script:ScratchRoot $Name
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
-    $packagePath = Join-Path $game 'DLSS5-ADDER.cmd'
+    $packagePath = Join-Path $game 'Pluri-Bot.cmd'
     [IO.File]::WriteAllBytes($packagePath, $Bytes)
     $saved = @{ Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Startup = (Get-Variable -Name PluriBotStartup -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Console = $script:PluriBotConsole; Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
     # Invoke-PluriBotWithLocalAppData has its own Action parameter, which would shadow this one inside the block below.
@@ -328,7 +328,7 @@ function Get-PluriBotHolderText {
     $local = [datetime]::new($start.Ticks - ($start.Ticks % [TimeSpan]::TicksPerSecond), [DateTimeKind]::Utc).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     $hostPart = if ($HostKind.Length -gt 0) { ', host ' + $HostKind } else { '' }
 
-    return "another DLSS 5 ADDER $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
+    return "another Pluri-Bot $Label is running for this folder (process $($Holder.ProcessId), started $local$hostPart)."
 }
 
 function Get-PluriBotTestLocationFolderName {
