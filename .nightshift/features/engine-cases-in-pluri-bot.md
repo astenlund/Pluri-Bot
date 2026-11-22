@@ -4,7 +4,7 @@ Move the release suite's engine cases, the ones that test engine behavior on any
 
 ## Context
 
-The repository-home design's step 1 moved only the release-suite cases that read the hello-world base into Pluri-Bot, and named moving the other engine cases as later work tracked as its own backlog entry; this is that entry. Until it ships, `tests/Test-PluriBotBase.ps1` holds copies of the DLSS5-Bot suite helpers its hello-world base cases and its build-tool case need, unchanged apart from their DLSS names made neutral, and DLSS5-Bot's release suite still tests engine behavior through the DLSS package.
+The repository-home design's step 1 moved only the release-suite cases that read the hello-world base into Pluri-Bot, and named moving the other engine cases as later work tracked as its own backlog entry; this is that entry. Until it ships, `tests/Test-PluriBotBase.ps1` holds copies of the DLSS5-Bot suite helpers its hello-world base cases and its build-tool case need, unchanged apart from their DLSS names made neutral and the hello-world base's file and display names, and from the launch fixture recording no release for its copy, and DLSS5-Bot's release suite still tests engine behavior through the DLSS package.
 
 ## Open questions
 
