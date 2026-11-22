@@ -7786,13 +7786,14 @@ function Test-PluriBotEngineFormFile {
     # asks instead whether the file is an engine form whose every line ending was converted to a bare LF.
     try {
         $bytes = [IO.File]::ReadAllBytes($Path)
-        $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
         $newline = if ($LineFeedOnly) { [string][char]10 } else { [string][char]13 + [char]10 }
         # An engine form's MISSION section is empty, so a file whose MISSION begin marker is not directly followed by its end marker, as
-        # every launchable package's is not, is ruled out without a full parse on each launch.
-        if (-not $text.Contains('### === DLSS5_SECTION_' + 'MISSION_BEGIN ===' + $newline + '### === DLSS5_SECTION_' + 'MISSION_END ===', [StringComparison]::Ordinal)) { return $false }
+        # every launchable package's is not, is ruled out on each launch by a search of its raw bytes, read one character per byte, without
+        # decoding or parsing it.
+        if ([Text.Encoding]::Latin1.GetString($bytes).IndexOf('### === DLSS5_SECTION_' + 'MISSION_BEGIN ===' + $newline + '### === DLSS5_SECTION_' + 'MISSION_END ===', [StringComparison]::Ordinal) -lt 0) { return $false }
         if ($LineFeedOnly) {
             if ([Array]::IndexOf($bytes, [byte]13) -ge 0) { return $false }
+            $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
             $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text.Replace([string][char]10, [string][char]13 + [char]10))
         }
         $null = Get-PluriBotBootstrapIdentity -Bytes $bytes -EngineForm
