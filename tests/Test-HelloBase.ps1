@@ -9,6 +9,8 @@ $store = Join-Path $scratchRoot 'localappdata'
 $folder = Join-Path $scratchRoot 'hello'
 $package = Join-Path $folder 'Pluri-Bot.cmd'
 New-Item -ItemType Directory -Force (Join-Path $store 'Pluri-Bot'), $folder | Out-Null
+# The test-store marker lets the base, a marked build until it is released, write its trust in this isolated store.
+[IO.File]::WriteAllText((Join-Path $store 'Pluri-Bot\test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
 Copy-Item -LiteralPath $Base -Destination $package
 
 function Invoke-Launch([string[]]$Arguments) {

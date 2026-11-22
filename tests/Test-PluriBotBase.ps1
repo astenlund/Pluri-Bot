@@ -101,13 +101,24 @@ function New-PluriBotCandidateLibrary {
     return [pscustomobject]@{ Path = $scratch; SelfPath = $resolvedPath }
 }
 
+function New-PluriBotTestStore {
+    param([Parameter(Mandatory=$true)][string]$LocalAppData)
+
+    # An isolated store carries the test-store marker at its root, the only kind of store where the marked candidate writes trust.
+    $store = Join-Path $LocalAppData 'Pluri-Bot'
+    New-Item -ItemType Directory -Force $store | Out-Null
+    [IO.File]::WriteAllText((Join-Path $store 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
+
+    return $store
+}
+
 function Invoke-PluriBotWithLocalAppData {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
         [Parameter(Mandatory=$true)][scriptblock]$Action
     )
 
-    New-Item -ItemType Directory -Force $Path | Out-Null
+    $null = New-PluriBotTestStore $Path
     $prior = $env:LOCALAPPDATA
     try {
         $env:LOCALAPPDATA = $Path
@@ -140,6 +151,7 @@ function New-PluriBotIsolatedLaunchFixture {
     $localAppData = Join-Path $root 'localappdata'
     $stubRoot = Join-Path $root 'agent'
     New-Item -ItemType Directory -Force $game, $localAppData, $stubRoot | Out-Null
+    $null = New-PluriBotTestStore $localAppData
     # The DLSS mission's target asks for a game executable within two folder levels; one in a subfolder leaves the top-level fingerprint unchanged.
     if ($GameDirectory.Length -eq 0) { New-PluriBotTargetExecutable $game }
     $updater = Join-Path $game 'Pluri-Bot.cmd'
@@ -217,25 +229,40 @@ function Invoke-PluriBotProcessWithInput {
 }
 
 function New-PluriBotTrustFixture {
-    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{})
+    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, $Notes = $null)
 
-    $notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-    $notes['schema_version'] = '1'
-    if ($Whole.Count -gt 0) { $notes['bootstrap_highest_version_seen'] = [string](($Whole.Keys | Measure-Object -Maximum).Maximum) }
-    foreach ($version in $Whole.Keys) { $notes["bootstrap_checksum.$version"] = $Whole[$version] }
-    if ($Engine.Count -gt 0) { $notes['bootstrap_engine_highest_version_seen'] = [string](($Engine.Keys | Measure-Object -Maximum).Maximum) }
-    foreach ($version in $Engine.Keys) { $notes["bootstrap_engine_checksum.$version"] = $Engine[$version] }
+    # Engine-file trust records. A release record's key is a pair, or an engine version that stands for that version with the candidate's
+    # mission version. Without -History, each engine record joins the DLSS mission's history, as a verified DLSS copy's admission adds it.
+    if ($null -eq $Notes) {
+        $Notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        $Notes['schema_version'] = '1'
+    }
+    foreach ($key in $Whole.Keys) {
+        $pair = if ([string]$key -match '-') { [string]$key } else { [string]$key + '-' + [string]$script:CandidateIdentity.MissionVersion }
+        $Notes["release_trust.$pair"] = $Whole[$key]
+    }
+    foreach ($version in $Engine.Keys) { $Notes["engine_trust.$version"] = $Engine[$version] }
+    if ($null -eq $History) { $History = $(if ($Engine.Count -gt 0) { @{ 'dlss5' = @($Engine.Keys) } } else { @{} }) }
+    foreach ($mission in $History.Keys) {
+        $versions = @($History[$mission])
+        if ($Notes.Contains("mission_engines.$mission")) { $versions += @(([string]$Notes["mission_engines.$mission"]).Split(',')) }
+        $Notes["mission_engines.$mission"] = [string]::Join(',', @($versions | ForEach-Object { [int]$_ } | Sort-Object -Unique))
+    }
 
-    return [pscustomobject]@{ Notes = $notes; Trust = Get-PluriBotTrustMap $notes }
+    return [pscustomobject]@{ Notes = $Notes; Trust = Get-PluriBotTrustMap $Notes }
 }
 
 function Write-PluriBotMachineTrustFixture {
-    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{})
+    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null)
 
-    New-Item -ItemType Directory -Force $MachineDirectory | Out-Null
-    $fixture = New-PluriBotTrustFixture -Whole $Whole -Engine $Engine
-    $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $MachineNotesBeginMarker -EndMarker $MachineNotesEndMarker -KnownOrder $MachineNotesOrder
-    [IO.File]::WriteAllText((Join-Path $MachineDirectory 'DLSS5_MACHINE_NOTES.md'), $text, [Text.UTF8Encoding]::new($false))
+    # Adds the records to the store's engine file, keeping what it already holds, in a store that carries the test-store marker.
+    New-Item -ItemType Directory -Force (Join-Path $MachineDirectory 'engine') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $MachineDirectory 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
+    $path = Join-Path $MachineDirectory 'engine\ENGINE.md'
+    $existing = if (Test-Path -LiteralPath $path) { Read-PluriBotNotesFile -Path $path -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker } else { $null }
+    $fixture = New-PluriBotTrustFixture -Whole $Whole -Engine $Engine -History $History -Notes $existing
+    $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
+    [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
 
 function New-PluriBotSubstitutedConsole {
