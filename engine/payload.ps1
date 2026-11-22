@@ -4740,6 +4740,10 @@ function Show-PluriBotCanonicalRecovery {
 }
 
 function Show-PluriBotStageRecovery {
+    param([string]$Reason = '')
+
+    # A blocked stage says why before the commands that move its files aside; the other kinds carry no reason.
+    if ($Reason.Length -gt 0) { [Console]::WriteLine('The staged update cannot be used: ' + $Reason) }
     $commands = [Collections.Generic.List[string]]::new()
     $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
     foreach ($relative in @('updates/DLSS5-ADDER.staged.cmd', 'updates/stage.json')) {
@@ -5036,7 +5040,7 @@ function Invoke-PluriBotStartupReconciliation {
                     if ($state.Stage.Kind -ceq 'trusted' -and $null -ne $state.Canonical -and $state.Stage.Identity.Version -le $state.Canonical.Version -and $installed.Version -eq $Executing.Version) { Remove-PluriBotStageState $state.Machine.Trust }
                     elseif ($state.Stage.Kind -cnotin @('absent', 'trusted')) {
                         $collision = $state.Stage.Kind -ceq 'mismatched' -and $null -ne $state.Canonical -and $state.Stage.Identity.Version -eq $state.Canonical.Version
-                        Show-PluriBotStageRecovery
+                        Show-PluriBotStageRecovery -Reason $state.Stage.Reason
                     }
                 }
                 $collisionData = if ($collision) { [pscustomobject]@{ Version = $state.Stage.Identity.Version; TrustedSha256 = $state.Machine.Trust.Entries[[int]$state.Stage.Identity.Version]; StagedSha256 = $state.Stage.Identity.Sha256 } } else { $null }
