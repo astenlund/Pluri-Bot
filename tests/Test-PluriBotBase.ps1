@@ -361,10 +361,9 @@ function Write-PluriBotTestLocationRecord {
 function Set-PluriBotFixtureArmed {
     param([Parameter(Mandatory=$true)]$Fixture)
 
-    # Writes an armed state into the fixture copy, as Arm would, and returns its identity; an updater without packages is left alone.
+    # Writes an armed state into the fixture copy, as Arm would, and returns its identity.
     $bytes = [IO.File]::ReadAllBytes($Fixture.Updater)
     $identity = Get-PluriBotBootstrapIdentity -Bytes $bytes
-    if ($null -eq $identity.PSObject.Properties['Sectioned'] -or -not $identity.Sectioned) { return $null }
     if (-not $identity.State.Armed) {
         $state = [pscustomobject]@{ Empty = $false; Armed = $true; MissionEdited = $identity.State.MissionEdited; ReplacedMissionHash = $identity.State.ReplacedMissionHash; Update = $null }
         $bytes = Set-PluriBotPackageSections -Bytes $bytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })
@@ -491,6 +490,41 @@ try {
             }
         }
         finally { $script:PluriBotOpenFile = $savedOpen }
+    }
+
+    Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
+        # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
+        $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
+        $null = New-Item -ItemType Directory -Force (Join-Path $tree 'tools'), (Join-Path $tree 'engine')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -Destination (Join-Path $tree 'tools')
+        [IO.File]::WriteAllText((Join-Path $tree '.gitignore'), "*.ignored`r`n")
+        [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "one`r`n")
+        $git = { param([string[]]$Arguments) $text = (& git -C $tree -c user.name=suite -c user.email=suite@example.invalid -c commit.gpgsign=false @Arguments 2>&1 | Out-String); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text.Trim() }
+        $null = & $git @('init', '--quiet')
+        $null = & $git @('add', '-A')
+        $null = & $git @('commit', '--quiet', '-m', 'first')
+        $first = & $git @('rev-parse', 'HEAD')
+        [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "two`r`n")
+        $null = & $git @('commit', '--quiet', '-am', 'second')
+        $output = Join-Path $script:ScratchRoot 'release-candidate-output'
+        $build = {
+            param([string]$Candidate)
+            $text = (& pwsh -NoProfile -File (Join-Path $tree 'tools\Build-Release.ps1') -OutputDirectory $output -ReleaseCandidate $Candidate 2>&1 | Out-String)
+
+            return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = $text }
+        }
+        $cases = [ordered]@{
+            'a candidate that names no commit' = @({ }, 'no-such-commit', 'does not name a commit')
+            'a candidate other than HEAD' = @({ }, $first, 'the sources are clean.')
+            'a changed engine file' = @({ [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "changed`r`n") }, 'HEAD', 'the sources are dirty')
+            'an ignored file in the engine folder' = @({ & $git @('checkout', '--quiet', '--', 'engine'); [IO.File]::WriteAllText((Join-Path $tree 'engine\scratch.ignored'), "x`r`n") }, 'HEAD', 'the sources are dirty')
+        }
+        foreach ($name in $cases.Keys) {
+            $null = & $cases[$name][0]
+            $result = & $build $cases[$name][1]
+            Assert-PluriBotTrue ($result.ExitCode -ne 0 -and $result.Text.Contains($cases[$name][2])) "The build did not refuse $name for its reason: $($result.Text)"
+            Assert-PluriBotTrue (-not (Test-Path -LiteralPath $output)) "The build refused $name but wrote its output folder."
+        }
     }
 }
 finally {
