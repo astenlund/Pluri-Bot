@@ -21,6 +21,7 @@ Delivers the slice "Composable AI bootstrap builder: Repository home" (feature r
 - A user can still change the engine locally without waiting for a release, and a newer release is then offered through Take or Keep (2026-11-21).
 - A build that declares a release-candidate commit is refused unless it reads a clean tree at that commit, rather than built with the engine mark (2026-11-22).
 - The engine maximum that refuses an older release is kept per mission (2026-11-21).
+- The engine's display name is the stem of the file name the running package's mission declares, `DLSS5-Bot` for the DLSS package, which is also the DLSS mission's name when it declares none, and `Pluri-Bot` for any other mission that declares none, and `Pluri-Bot` wherever no mission can be read, such as the wrapper's own error line (2026-11-22).
 - v1 changes no runtime-state format, and the per-launch update channel under `sessions\<launch id>` is scratch, in which v1 writes releases as pairs and treats as stale a channel file a legacy launch left (2026-11-21).
 - The release suite stays in DLSS5-Bot, apart from the cases that read the hello-world base or mission, which Pluri-Bot owns (2026-11-21).
 - The scripts only a release runs stay in the archive until step 2, which converts each for the v1-1 procedure or records its retirement (2026-11-21).
