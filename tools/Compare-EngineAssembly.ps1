@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 # same engine file and mission. The import assembly is kept here, after Assemble-Package.ps1 retired, and calls no engine function, so a
 # defect in the engine's section functions shows as a difference: it writes each mission file, in ordinal name order, as an @file line and
 # its base64 in 76-character lines into the engine file's empty MISSION section, leaves STATE empty and adds no mark. It lists the mission
-# folder as the engine does, hidden files included.
+# folder as the engine does: hidden files included, the folder metadata Windows Explorer writes (desktop.ini, Thumbs.db) skipped.
 $WorkDirectory = [IO.Path]::GetFullPath($WorkDirectory)
 $null = New-Item -ItemType Directory -Force -Path $WorkDirectory
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
@@ -14,7 +14,7 @@ $newline = [string][char]13 + [char]10
 $engineLines = [Collections.Generic.List[string]]::new([string[]]$utf8.GetString([IO.File]::ReadAllBytes([IO.Path]::GetFullPath($Engine))).Split($newline, [StringSplitOptions]::None))
 $missionBegin = $engineLines.IndexOf('### === DLSS5_SECTION_' + 'MISSION_BEGIN ===')
 if ($missionBegin -lt 0 -or $engineLines[$missionBegin + 1] -cne ('### === DLSS5_SECTION_' + 'MISSION_END ===')) { throw "The engine file has no empty MISSION section: $Engine" }
-$files = @(Get-ChildItem -LiteralPath $Mission -File -Force)
+$files = @(Get-ChildItem -LiteralPath $Mission -File -Force | Where-Object { $_.Name -notin @('desktop.ini', 'Thumbs.db') })
 $names = [string[]]@($files | ForEach-Object { $_.Name })
 [Array]::Sort($names, [StringComparer]::Ordinal)
 $body = [Collections.Generic.List[string]]::new()
