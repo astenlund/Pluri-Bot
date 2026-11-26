@@ -29,7 +29,8 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Open
 
-Nothing open.
+- **A tracked `.bkp` beside an untracked updater is overwritten.** `Get-PluriBotUpdaterGitGate` (`engine/payload.ps1`) asks Git whether it tracks the `.bkp` only when it tracks the updater, and otherwise reports `Backup = $true` for an untracked updater, so adoption (`Invoke-PluriBotBootstrapAdoption`), and an update through the copy update plan, replace a `.bkp` that Git tracks beside an untracked updater; the dirty tracked `.bkp` can then block the next game session's Git preflight. The gate predates the v1-1 work, which carried it unchanged into the rewritten adoption. Found by the code review of the Local engine changes phase of step 2 (2026-11-26) and deferred by the user's decision; the fix checks the `.bkp`'s tracking for an untracked updater too and gives each writer a defined outcome when it is tracked.
+  **Requires:** none.
 
 ## History
 
