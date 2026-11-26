@@ -4223,7 +4223,9 @@ function Get-PluriBotReconciliationDecision {
 
         return & $decision 'continue' $Local
     }
-    if (Test-PluriBotSameVersionConflict $Canonical $Local) { throw [IO.InvalidDataException]::new("Equal-version bootstrap conflict: local $(Get-PluriBotComparableHash $Local), canonical $(Get-PluriBotComparableHash $Canonical).") }
+    # A slot whose engine version this machine records with other engine bytes is not this copy's conflict: the collision is reported when
+    # the decision would take it, and this copy runs on.
+    if ((Test-PluriBotSameVersionConflict $Canonical $Local) -and -not (Test-PluriBotEngineRecordCollision $Canonical $Trust)) { throw [IO.InvalidDataException]::new("Equal-version bootstrap conflict: local $(Get-PluriBotComparableHash $Local), canonical $(Get-PluriBotComparableHash $Canonical).") }
     if ($Canonical.Version -ne $Local.Version -and -not (Test-PluriBotIdentityTrusted $Canonical $Trust)) { throw [IO.InvalidDataException]::new('Canonical bootstrap lacks matching immutable trust.') }
     if ($trustedStage -and (& $aheadOf $Stage (Get-PluriBotPairKey $Canonical) $Canonical.Version)) {
         if (Test-PluriBotSameVersionConflict $Stage $Local) { throw [IO.InvalidDataException]::new('Staged and local equal-version hashes disagree.') }
@@ -5285,9 +5287,23 @@ function Read-PluriBotReexecHandoff {
 function Get-PluriBotActiveStageIdentity {
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][bool]$Reexecuted)
 
+    # A stage whose engine version this machine records with other engine bytes, such as one written before that record, is never a candidate.
+    if (Test-PluriBotStageCollides -State $State -Reexecuted $Reexecuted) { return $null }
     if (-not $Reexecuted -and $null -ne $State.Stage -and $State.Stage.Kind -ceq 'trusted') { return $State.Stage.Identity }
 
     return $null
+}
+
+function Test-PluriBotStageCollides {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][bool]$Reexecuted)
+
+    return -not $Reexecuted -and $null -ne $State.Stage -and $State.Stage.Kind -ceq 'trusted' -and $null -ne $State.Machine -and (Test-PluriBotEngineRecordCollision $State.Stage.Identity $State.Machine.Trust)
+}
+
+function Write-PluriBotCollisionNotice {
+    param([Parameter(Mandatory)]$Release)
+
+    [Console]::WriteLine("$(Get-PluriBotDisplayName): release v$(Get-PluriBotPairKey $Release) was not installed: its engine does not match the engine SHA-256 this machine records for engine version $($Release.Version). The record was preserved.")
 }
 
 function Update-PluriBotCapturedIdentity {
@@ -5467,8 +5483,19 @@ function Invoke-PluriBotStartupReconciliation {
                 # This launch's own cleanup is not a change during confirmation, so the stamp an answer is checked against follows it.
                 $stamp = Get-PluriBotApprovalStamp -Local $local -State $state
             }
+            # A release whose engine version this machine records with other engine bytes, such as a stage written before that record, is never
+            # offered or installed, in the slot or in this copy: the collision is reported before any question or write, and this copy runs on.
+            # A colliding stage takes no part in the decision, so no conflict it would raise there stops the launch.
+            if (Test-PluriBotStageCollides -State $state -Reexecuted $reexecuted) { Write-PluriBotCollisionNotice $state.Stage.Identity }
             $stageIdentity = Get-PluriBotActiveStageIdentity -State $state -Reexecuted $reexecuted
             $decision = Get-PluriBotReconciliationDecision -Executing $Executing -Local $local -Canonical $state.Canonical -CanonicalMalformed:$state.CanonicalMalformed -Stage $stageIdentity -Trust $state.Machine.Trust -Approval $approval
+            if ($decision.Action -cin @('adopt', 'promote-stage') -and (Test-PluriBotEngineRecordCollision $decision.Chosen $state.Machine.Trust)) {
+                Write-PluriBotCollisionNotice $decision.Chosen
+                # The copy runs on as it would without the colliding release: where that would ask, as first use of an unrecorded engine
+                # does, the question is asked; nothing is installed from either shared source.
+                $alone = Get-PluriBotReconciliationDecision -Executing $Executing -Local $local -Canonical $null -Stage $null -Trust $state.Machine.Trust -Approval $approval
+                $decision = if ($alone.Action -cin @('prompt', 'prompt-engine')) { $alone } else { [pscustomobject]@{ Action = 'continue'; Chosen = $local; Scope = $(if ($alone.Action -ceq 'continue') { $alone.Scope } else { 'full' }) } }
+            }
             # A newer release is not applied automatically over a local engine: the user takes it or keeps the local engine, a kept release
             # is not offered again while a newer one is, and where no user can answer the local engine is kept and the release offered later.
             $localKeep = $false
@@ -5872,6 +5899,15 @@ function Get-PluriBotRemoteCandidate {
     return $identity
 }
 
+function Test-PluriBotEngineRecordCollision {
+    param([Parameter(Mandatory)]$Identity, [Parameter(Mandatory)]$Trust)
+
+    # A release whose engine version this machine records with other engine bytes collides with that record, whenever it was written.
+    $version = [int]$Identity.Version
+
+    return $Trust.EngineEntries.ContainsKey($version) -and $Trust.EngineEntries[$version] -cne $Identity.EngineSha256
+}
+
 function Get-PluriBotStageDecision {
     param([Parameter(Mandatory)]$Remote, [Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Current)
 
@@ -5881,7 +5917,12 @@ function Get-PluriBotStageDecision {
     $pair = Get-PluriBotPairKey $Remote
     $recorded = Test-PluriBotIdentityTrusted $Remote $trust
     $result = { param($Action, $Reason = '', $RemoveMismatch = $false, $RecordTrust = $false) [pscustomobject]@{ Action = $Action; Reason = $Reason; RemoveMismatch = $RemoveMismatch; RecordTrust = $RecordTrust } }
-    if ($null -ne (Get-PluriBotReleaseRecord $Remote $trust) -and -not $recorded) { return & $result 'integrity-collision' }
+    # A collision names the hash this machine records and the fetched one: the release's own for a recorded pair, and the engine's for an
+    # engine version recorded here with other engine bytes, which is caught here, before staging, rather than by the update it would start.
+    $collision = { param($Reason, $Trusted, $Fetched) [pscustomobject]@{ Action = 'integrity-collision'; Reason = $Reason; RemoveMismatch = $false; RecordTrust = $false; TrustedSha256 = $Trusted; RemoteSha256 = $Fetched } }
+    $releaseRecord = Get-PluriBotReleaseRecord $Remote $trust
+    if ($null -ne $releaseRecord -and -not $recorded) { return & $collision ('Release v' + $pair + ' does not match the SHA-256 this machine records for it.') $releaseRecord $Remote.Sha256 }
+    if (Test-PluriBotEngineRecordCollision $Remote $trust) { return & $collision ('The engine of release v' + $pair + ' does not match the engine SHA-256 this machine records for engine version ' + $Remote.Version + '.') $trust.EngineEntries[[int]$Remote.Version] $Remote.EngineSha256 }
     $refusal = if ($recorded) { '' } else { Get-PluriBotReleaseOrderRefusal $pair $trust }
     if ($refusal.Length -gt 0) { return & $result 'refused' $refusal }
     $removeMismatch = $State.Stage.Kind -ceq 'mismatched' -and (Get-PluriBotPairKey $State.Stage.Identity) -ceq $pair -and $recorded
@@ -5911,7 +5952,7 @@ function Invoke-PluriBotRemoteStaging {
         if ($state.Stage.Kind -ceq 'interrupted') { Remove-PluriBotStageState -Trust $state.Machine.Trust; $state = Read-PluriBotSharedBootstrapState }
         $decision = Get-PluriBotStageDecision -Remote $Remote -State $state -Current $Current
         if ($decision.Action -ceq 'integrity-collision') {
-            return [pscustomobject]@{ State = 'failed'; Category = 'integrity-collision'; RemoteVersion = $Remote.Version; RemoteRelease = $pair; TrustedSha256 = (Get-PluriBotReleaseRecord $Remote $state.Machine.Trust); RemoteSha256 = $Remote.Sha256; Reason = ('Release v' + $pair + ' does not match the SHA-256 this machine records for it.') }
+            return [pscustomobject]@{ State = 'failed'; Category = 'integrity-collision'; RemoteVersion = $Remote.Version; RemoteRelease = $pair; TrustedSha256 = $decision.TrustedSha256; RemoteSha256 = $decision.RemoteSha256; Reason = $decision.Reason }
         }
         if ($decision.Action -ceq 'refused') { return [pscustomobject]@{ State = 'failed'; Category = 'parse'; RemoteVersion = $Remote.Version; RemoteRelease = $pair; Reason = $decision.Reason } }
         if ($decision.Action -ceq 'stage-blocked') { return [pscustomobject]@{ State = 'failed'; Category = 'stage-blocked'; RemoteVersion = $Remote.Version; RemoteRelease = $pair; Reason = $decision.Reason } }
@@ -6414,7 +6455,7 @@ function Get-PluriBotUpdateNotice {
     if ($Status['state'] -ceq 'failed' -and $Status['failure_category'] -ceq 'integrity-collision') {
         if ($Toast) { return ((Get-PluriBotDisplayName) + ' update integrity warning. The conflicting remote candidate was not staged; continue current work and see the agent details.') }
 
-        return "$(Get-PluriBotDisplayName) integrity warning: remote release v$($Status['remote_release']) does not match its trusted SHA-256. Trusted SHA-256: $($Status['trusted_sha256']). Remote SHA-256: $($Status['remote_sha256']). The conflicting remote candidate was not staged or activated."
+        return "$(Get-PluriBotDisplayName) integrity warning: remote release v$($Status['remote_release']) does not match a SHA-256 this machine records, for that release or for its engine version. Recorded SHA-256: $($Status['trusted_sha256']). Fetched SHA-256: $($Status['remote_sha256']). The conflicting remote candidate was not staged or activated."
     }
     throw [FormatException]::new('This status has no user notification.')
 }
