@@ -1936,7 +1936,7 @@ function Invoke-PluriBotRepairRelaunch {
 # Embedded sections. The framing, the section region, both body grammars, the engine hash, the mission hash and the published form are
 # fixed for every later version, so all versions compute the same values for the same file.
 $script:PluriBotSectionPrefix = '### === DLSS5_' + 'SECTION_'
-$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'release_mission_hash', 'kept_release', 'update_from_version', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'release_mission_hash', 'kept_release', 'update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
 $script:PluriBotTestRecordLimit = 256
 $script:PluriBotTestDeclarationLimit = 32
 # The one test-name grammar that declarations, test file names, records and the run item share.
@@ -2100,7 +2100,7 @@ function ConvertFrom-PluriBotProjectConfig {
 
     $fields = ConvertFrom-PluriBotJsonObject -Bytes $Bytes -Limit $script:PluriBotConfigByteLimit
     $missionId = Get-PluriBotJsonString $fields 'mission_id' '\A[a-z0-9-]{1,64}\z'
-    $project = [pscustomobject]@{ MissionId = $missionId; MissionVersion = $null; PackageFile = (Get-PluriBotDefaultPackageFile $missionId); PackageFileDeclared = $false; Rerun = $false; ApprovalMode = 'default'; Target = $null; Tests = [object[]]@(); Stores = $null; PostRunChecks = $null }
+    $project = [pscustomobject]@{ MissionId = $missionId; MissionVersion = $null; PackageFile = (Get-PluriBotDefaultPackageFile $missionId); PackageFileDeclared = $false; Rerun = $false; ApprovalMode = 'default'; Target = $null; Tests = [object[]]@(); Stores = $null; PostRunChecks = $null; ReleaseNotes = $null }
     # The mission version and the declared package file name are read in both readings, since the update path and the release reader
     # depend on them; an absent mission version reads as unknown.
     if ($fields.ContainsKey('mission_version')) {
@@ -2120,9 +2120,10 @@ function ConvertFrom-PluriBotProjectConfig {
 
         return $project
     }
-    foreach ($name in $fields.Keys) { if ($name -cnotin @('mission_id', 'mission_version', 'package_file', 'rerun', 'approval_mode', 'target', 'tests', 'stores', 'post_run_checks')) { throw [FormatException]::new('PROJECT.json has an unknown field: ' + $name) } }
+    foreach ($name in $fields.Keys) { if ($name -cnotin @('mission_id', 'mission_version', 'package_file', 'rerun', 'approval_mode', 'target', 'tests', 'stores', 'post_run_checks', 'release_notes')) { throw [FormatException]::new('PROJECT.json has an unknown field: ' + $name) } }
     if ($fields.ContainsKey('stores')) { $project.Stores = ConvertFrom-PluriBotStoreDeclarations $fields['stores'] }
     if ($fields.ContainsKey('post_run_checks')) { $project.PostRunChecks = ConvertFrom-PluriBotPostRunChecks $fields['post_run_checks'] }
+    if ($fields.ContainsKey('release_notes')) { $project.ReleaseNotes = ConvertFrom-PluriBotReleaseNotes $fields['release_notes'] }
     Assert-PluriBotStoreDeclarations $project
     if ($fields.ContainsKey('tests')) { $project.Tests = ConvertFrom-PluriBotTestDeclarations $fields['tests'] }
     if (-not $fields.ContainsKey('rerun')) { throw [FormatException]::new('PROJECT.json needs rerun.') }
@@ -2153,6 +2154,7 @@ function ConvertTo-PluriBotProjectConfigBytes {
     # A declaration the project did not carry stays absent, so a project change never turns a historical default into an explicit field.
     if ($null -ne $Project.PSObject.Properties['Stores'] -and $null -ne $Project.Stores) { $fields['stores'] = $Project.Stores }
     if ($null -ne $Project.PSObject.Properties['PostRunChecks'] -and $null -ne $Project.PostRunChecks) { $fields['post_run_checks'] = [object[]]@($Project.PostRunChecks) }
+    if ($null -ne $Project.PSObject.Properties['ReleaseNotes'] -and $null -ne $Project.ReleaseNotes) { $fields['release_notes'] = [object[]]@($Project.ReleaseNotes) }
     $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes((ConvertTo-Json -InputObject $fields -Compress -Depth 8) + [char]13 + [char]10)
     # The result must read back as the same project, so a write never embeds a project the strict reading refuses.
     $null = ConvertFrom-PluriBotProjectConfig -Bytes $bytes -Strict
@@ -2210,6 +2212,24 @@ function ConvertFrom-PluriBotPostRunChecks {
     }
 
     return ,([string[]]$names.ToArray())
+}
+
+$script:PluriBotReleaseNoteLimit = 20
+$script:PluriBotReleaseNotePattern = '\A[ -~]{1,500}\z'
+
+function ConvertFrom-PluriBotReleaseNotes {
+    param([Parameter(Mandatory)][Text.Json.JsonElement]$Element)
+
+    # The mission's own release notes, which the what's-changed box shows beside the engine's: printable ASCII lines, so the box needs no escaping.
+    if ($Element.ValueKind -ne [Text.Json.JsonValueKind]::Array) { throw [FormatException]::new('PROJECT.json release_notes must be a JSON array.') }
+    $notes = [Collections.Generic.List[string]]::new()
+    foreach ($item in $Element.EnumerateArray()) {
+        if ($item.ValueKind -ne [Text.Json.JsonValueKind]::String -or $item.GetString() -cnotmatch $script:PluriBotReleaseNotePattern) { throw [FormatException]::new('PROJECT.json release_notes holds a note that is not one line of 1 to 500 printable ASCII characters.') }
+        $notes.Add($item.GetString())
+    }
+    if ($notes.Count -gt $script:PluriBotReleaseNoteLimit) { throw [FormatException]::new('PROJECT.json release_notes holds more than ' + $script:PluriBotReleaseNoteLimit + ' notes.') }
+
+    return ,([string[]]$notes.ToArray())
 }
 
 function Assert-PluriBotStoreDeclarations {
@@ -2604,12 +2624,15 @@ function ConvertTo-PluriBotMachineConfigBytes {
 }
 
 function New-PluriBotUpdateRecord {
-    param([Parameter(Mandatory)][int]$FromVersion, [AllowNull()][string]$FromMissionHash, [Parameter(Mandatory)][string]$FromSha256, [bool]$ReplacedEdit = $false, [AllowNull()][string]$BackupSha256 = $null, [bool]$KeptMission = $false, [AllowNull()][string]$OfferedMissionHash = $null)
+    param([Parameter(Mandatory)][int]$FromVersion, [AllowNull()][string]$FromPair = $null, [AllowNull()][string]$FromMissionHash, [Parameter(Mandatory)][string]$FromSha256, [bool]$ReplacedEdit = $false, [AllowNull()][string]$BackupSha256 = $null, [bool]$KeptMission = $false, [AllowNull()][string]$OfferedMissionHash = $null)
 
-    # A [string] parameter turns a passed null into an empty string, so the optional hashes are normalized back to null.
+    # A [string] parameter turns a passed null into an empty string, so the optional values are normalized back to null. The previous pair
+    # is the copy's displayed pair before the update, which only the what's-changed box reads.
     $normalize = { param($value) if ([string]::IsNullOrEmpty($value)) { $null } else { $value } }
+    $pair = & $normalize $FromPair
+    if ($null -ne $pair -and $pair -cnotmatch $script:PluriBotDisplayedPairPattern) { throw [FormatException]::new('update_from_pair is invalid.') }
 
-    return [pscustomobject]@{ FromVersion = $FromVersion; FromMissionHash = (& $normalize $FromMissionHash); FromSha256 = $FromSha256; ReplacedEdit = $ReplacedEdit; BackupSha256 = (& $normalize $BackupSha256); KeptMission = $KeptMission; OfferedMissionHash = (& $normalize $OfferedMissionHash) }
+    return [pscustomobject]@{ FromVersion = $FromVersion; FromPair = $pair; FromMissionHash = (& $normalize $FromMissionHash); FromSha256 = $FromSha256; ReplacedEdit = $ReplacedEdit; BackupSha256 = (& $normalize $BackupSha256); EngineBackupSha256 = $null; KeptMission = $KeptMission; OfferedMissionHash = (& $normalize $OfferedMissionHash) }
 }
 
 function Get-PluriBotUpdateOffer {
@@ -2712,14 +2735,15 @@ function ConvertFrom-PluriBotStateBody {
         if (-not $state.MissionEdited) { throw [FormatException]::new('replaced_mission_hash requires mission_edited.') }
         $state.ReplacedMissionHash = & $hash 'replaced_mission_hash'
     }
-    $updateKeys = @('update_from_version', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+    $updateKeys = @('update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
     if (@($updateKeys | Where-Object { $values.Contains($_) }).Count -gt 0) {
         $version = 0
         if (-not $values.Contains('update_from_version') -or $values['update_from_version'] -cnotmatch '\A[1-9][0-9]{0,8}\z' -or -not [int]::TryParse($values['update_from_version'], [ref]$version)) { throw [FormatException]::new('update_from_version is invalid.') }
         if (-not $values.Contains('update_from_sha256') -or -not $values.Contains('update_replaced_edit')) { throw [FormatException]::new('Update record is incomplete.') }
-        $state.Update = New-PluriBotUpdateRecord -FromVersion $version -FromMissionHash $(if ($values.Contains('update_from_mission_hash')) { & $hash 'update_from_mission_hash' } else { $null }) -FromSha256 (& $hash 'update_from_sha256') -ReplacedEdit (& $boolean 'update_replaced_edit')
+        $state.Update = New-PluriBotUpdateRecord -FromVersion $version -FromPair $(if ($values.Contains('update_from_pair')) { $values['update_from_pair'] } else { $null }) -FromMissionHash $(if ($values.Contains('update_from_mission_hash')) { & $hash 'update_from_mission_hash' } else { $null }) -FromSha256 (& $hash 'update_from_sha256') -ReplacedEdit (& $boolean 'update_replaced_edit')
         if ($state.Update.ReplacedEdit -ne $values.Contains('update_backup_sha256')) { throw [FormatException]::new('update_backup_sha256 must be present exactly when update_replaced_edit is true.') }
         if ($state.Update.ReplacedEdit) { $state.Update.BackupSha256 = & $hash 'update_backup_sha256' }
+        if ($values.Contains('update_engine_backup_sha256')) { $state.Update.EngineBackupSha256 = & $hash 'update_engine_backup_sha256' }
         # An engine-only update kept the copy's mission, so it replaced no edit; only such a record can offer the release's mission.
         if ($values.Contains('update_kept_mission')) {
             if ($values['update_kept_mission'] -cne 'true') { throw [FormatException]::new('update_kept_mission must be true when present.') }
@@ -2762,10 +2786,14 @@ function ConvertTo-PluriBotStateBody {
     if ($null -ne $kept) { $lines.Add('kept_release: ' + $kept) }
     if ($null -ne $State.Update) {
         $lines.Add('update_from_version: ' + [string][int]$State.Update.FromVersion)
+        $fromPair = Get-PluriBotStateField $State.Update 'FromPair'
+        if ($null -ne $fromPair) { $lines.Add('update_from_pair: ' + $fromPair) }
         if ($null -ne $State.Update.FromMissionHash) { $lines.Add('update_from_mission_hash: ' + $State.Update.FromMissionHash) }
         $lines.Add('update_from_sha256: ' + $State.Update.FromSha256)
         $lines.Add('update_replaced_edit: ' + $(if ($State.Update.ReplacedEdit) { 'true' } else { 'false' }))
         if ($State.Update.ReplacedEdit) { $lines.Add('update_backup_sha256: ' + $State.Update.BackupSha256) }
+        $engineBackupSha256 = Get-PluriBotStateField $State.Update 'EngineBackupSha256'
+        if ($null -ne $engineBackupSha256) { $lines.Add('update_engine_backup_sha256: ' + $engineBackupSha256) }
         $offer = Get-PluriBotUpdateOffer $State.Update
         if ($offer.KeptMission) { $lines.Add('update_kept_mission: true') }
         if ($offer.KeptMission -and $null -ne $offer.Offered) { $lines.Add('update_offered_mission_hash: ' + $offer.Offered) }
@@ -3785,6 +3813,8 @@ function Invoke-PluriBotAtomicReplacement {
 
 $script:PluriBotEngineVersionPattern = '[1-9][0-9]{0,8}'
 $script:PluriBotMissionVersionPattern = '[1-9][0-9]{0,9}'
+# The display omits the leading v here. Either half can carry a prime, and ? stands for an unknown mission version.
+$script:PluriBotDisplayedPairPattern = "\A$($script:PluriBotEngineVersionPattern)'?-(?:$($script:PluriBotMissionVersionPattern)|\?)'?\z"
 
 function ConvertTo-PluriBotPairKey {
     param([Parameter(Mandatory)][string]$Text)
@@ -3966,6 +3996,18 @@ function Get-PluriBotReleaseLabel {
     if ([string]::IsNullOrEmpty($Pair) -or $Pair -ceq 'none') { return 'engine version ' + $Engine + ' (no verified release)' }
 
     return 'v' + $Pair
+}
+
+function Get-PluriBotDisplayedPair {
+    param([Parameter(Mandatory)]$Identity)
+
+    # The pair the menu header and the what's-changed box show, without its leading v. The engine half is primed for a build mark (a dev
+    # build or a local engine), the mission half for the copy's edited-mission state, and a mission without a mission version shows ?. It
+    # describes what the copy holds and is never a trust key.
+    $engine = [string][int]$Identity.Version + $(if ($null -ne $Identity.Mark) { "'" } else { '' })
+    $mission = $(if ($null -eq $Identity.MissionVersion) { '?' } else { [string][int]$Identity.MissionVersion }) + $(if ($null -ne $Identity.State -and $Identity.State.MissionEdited) { "'" } else { '' })
+
+    return $engine + '-' + $mission
 }
 
 function Test-PluriBotEngineHistoryEntitled {
@@ -4852,14 +4894,17 @@ function New-PluriBotUpdatedCopyBytes {
         elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
     }
     $pending = if ($null -ne $Local.State) { $Local.State.Update } else { $null }
+    # A Take over a local engine backs up the copy being replaced. Other updates keep the pending backup's hash.
+    $engineBackupSha256 = if (Test-PluriBotLocalEngine $Local) { $Local.Sha256 } else { Get-PluriBotStateField $pending 'EngineBackupSha256' }
     if ($engineOnly) {
         # The kept mission keeps its edit marker and the mission it replaced. The release's mission is offered unless it is that same mission,
         # or the copy's own mission already, as for a copy without a verified own release whose mission is the release's.
         $replaced = $Local.State.ReplacedMissionHash
         $offered = if (($null -ne $replaced -and $replaced -ceq $Chosen.MissionSha256) -or $Local.MissionSha256 -ceq $Chosen.MissionSha256) { $null } else { $Chosen.MissionSha256 }
-        $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -KeptMission $true -OfferedMissionHash $offered
+        $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -KeptMission $true -OfferedMissionHash $offered
         # A pending engine-only record keeps reporting from the state the user last acknowledged, with the newest offer.
-        if ($null -ne $pending) { $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -KeptMission $true -OfferedMissionHash $offered }
+        if ($null -ne $pending) { $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -KeptMission $true -OfferedMissionHash $offered }
+        $record.EngineBackupSha256 = $engineBackupSha256
         # The kept mission makes this an edited copy, which takes a recorded release it applied as its own; an adopted candidate that is no
         # recorded release leaves the copy's own release as it was.
         $own = if (Test-PluriBotIdentityTrusted $Chosen $Trust) { Get-PluriBotPairKey $Chosen } else { Get-PluriBotOwnRelease $Local $Trust }
@@ -4868,12 +4913,13 @@ function New-PluriBotUpdatedCopyBytes {
         return ,(Set-PluriBotPackageSections -Bytes $Chosen.PublishedBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $Local.MissionFiles); STATE = (ConvertTo-PluriBotStateBody $state) }))
     }
     # A replaced edit is kept as the .bkp, which this update writes from the local bytes.
-    $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -ReplacedEdit (-not $missionPublished) -BackupSha256 $(if ($missionPublished) { $null } else { $Local.Sha256 })
+    $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -ReplacedEdit (-not $missionPublished) -BackupSha256 $(if ($missionPublished) { $null } else { $Local.Sha256 })
     # A record still pending keeps reporting against the state the user last acknowledged, and a pending replaced edit keeps its .bkp.
     if ($null -ne $pending) {
         $backupSha256 = if ($pending.ReplacedEdit) { $pending.BackupSha256 } else { $record.BackupSha256 }
-        $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -ReplacedEdit ($pending.ReplacedEdit -or $record.ReplacedEdit) -BackupSha256 $backupSha256
+        $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -ReplacedEdit ($pending.ReplacedEdit -or $record.ReplacedEdit) -BackupSha256 $backupSha256
     }
+    $record.EngineBackupSha256 = $engineBackupSha256
     # Test records travel with the copy across the update; they name their mission hash, so a replaced mission's records stop matching.
     $records = Get-PluriBotStateRecords $Local.State
     $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $false; ReplacedMissionHash = $null; Update = $record; Records = $records }
@@ -8409,9 +8455,12 @@ function Complete-PluriBotAgentNotification {
 # Package launch: console input, menu, what's-changed box, arm state, explode and absorb
 # ------------------------------------------------------------------------------
 
-# Release notes shown in the what's-changed box for this version.
+# The engine's release notes, which the what's-changed box shows when the engine changed; each mission adds its own from its PROJECT.json.
 $script:PluriBotReleaseNotes = @(
-    'Where no game notes exist in a session that must not create them, the agent now tells you what any of its rules would have recorded there, such as a local runtime build or a declined or interrupted settings optimization, instead of recording it.'
+    'This package runs on the Pluri-Bot engine, which keeps its state in %LOCALAPPDATA%\Pluri-Bot.'
+    'A new version line starts. A package is numbered as a pair of an engine version and a mission version, such as v1-1. A prime marks an edited mission (v1-1'') or an engine that is not a release''s (v1''-1).'
+    'The environment variables that choose the host, model and effort are renamed, and the old DLSS5_ names are no longer read: PLURI_BOT_AGENT_HOST, PLURI_BOT_CODEX_MODEL, PLURI_BOT_CODEX_EFFORT, PLURI_BOT_CLAUDE_MODEL and PLURI_BOT_CLAUDE_EFFORT.'
+    'An approved local engine change no longer raises the version. It keeps the pair of the release it was built from, and each newer release is offered through Take or Keep.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.
@@ -9173,7 +9222,7 @@ function Write-PluriBotHeader {
 
     $armed = if ($Identity.State.Armed) { 'armed' } else { 'disarmed' }
     Write-PluriBotLine ''
-    Write-PluriBotLine (((Get-PluriBotDisplayName) + ' package, version {0}, mission {1}') -f $Identity.Version, $Identity.MissionId)
+    Write-PluriBotLine ((Get-PluriBotDisplayName) + ' package v' + (Get-PluriBotDisplayedPair $Identity) + ', mission ' + $Identity.MissionId)
     Write-PluriBotLine ('State: ' + $armed + $(if (Test-PluriBotSlotPath $Path) { ' (shared AppData copy)' } else { '' }))
     Write-PluriBotLine ('Mission SHA-256: ' + $Identity.MissionSha256)
     Write-PluriBotLine ('Engine SHA-256:  ' + $Identity.EngineSha256)
@@ -9196,50 +9245,99 @@ function Write-PluriBotChangesBox {
     param([Parameter(Mandatory)]$Identity, [Parameter(Mandatory)][string]$Path)
 
     $update = $Identity.State.Update
+    $pair = 'v' + (Get-PluriBotDisplayedPair $Identity)
     Write-PluriBotLine ''
     Write-PluriBotLine "What's changed"
-    if ($null -eq $update) { Write-PluriBotLine ('  New package: version {0}.' -f $Identity.Version) }
-    else {
-        if ((Get-PluriBotUpdateOffer $update).KeptMission) {
-            Write-PluriBotLine ('  Updated the engine from version {0} to version {1}. Your edited mission was kept.' -f $update.FromVersion, $Identity.Version)
-            if ($null -eq (Get-PluriBotUpdateOffer $update).Offered) { Write-PluriBotLine '  The release did not change the mission your edit replaced.' }
-            else {
-                Write-PluriBotLine $(if ($null -eq $Identity.State.ReplacedMissionHash) { '  The release''s mission is offered; the mission your edit replaced is not known.' } else { '  The release''s mission differs from the one your edit replaced.' })
-                Write-PluriBotLine ('  Taking it keeps your edited file as ' + $Path + '.bkp, removes the test records and disarms the package. If you do not take it now, it is offered again only by a later update.')
-                $ancestor = Get-PluriBotMergeAncestor $Identity
-                if ($null -ne $ancestor.Files) { Write-PluriBotLine '  Merging asks the AI host to combine your edit with the release''s mission, seeing what each side changed from the mission your edit replaced. You review the result before anything is written.' }
-                else { Write-PluriBotLine ('  Merging asks the AI host to combine your edit with the release''s mission. The mission your edit replaced is not available (' + $ancestor.Reason + '), so it compares only the two versions. You review the result before anything is written.') }
-            }
-            Write-PluriBotLine '  Release notes:'
-            foreach ($note in $script:PluriBotReleaseNotes) { Write-PluriBotLine ('    - ' + $note) }
+    if ($null -eq $update) {
+        Write-PluriBotLine ('  New package: ' + $pair + '.')
+        Write-PluriBotReleaseNotes -Engine -Mission $Identity
 
-            return
-        }
-        Write-PluriBotLine ('  Updated from version {0} to version {1}.' -f $update.FromVersion, $Identity.Version)
-        $missionLine = if ($null -eq $update.FromMissionHash) { '  Whether the mission changed is unknown: the previous published mission is not known.' }
-        elseif ($update.FromMissionHash -cne $Identity.MissionSha256) { '  THE MISSION CHANGED. Review it before arming.' }
-        else { '  The mission did not change.' }
-        Write-PluriBotLine $missionLine
-        if ($update.ReplacedEdit) {
-            $backupPath = $Path + '.bkp'
-            # An update that replaces an edit always writes or keeps the .bkp, so it is the only place this release puts the edit, and the record holds its hash.
-            $backupState = 'missing'
-            if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
-                $backupState = 'changed'
-                try { if ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($backupPath))) -ceq $update.BackupSha256) { $backupState = 'kept' } }
-                catch [IO.IOException], [UnauthorizedAccessException] { $backupState = 'unreadable' }
-            }
-            $backupLine = switch ($backupState) {
-                'kept' { 'The previous file is kept as ' + $backupPath + '.' }
-                'missing' { $backupPath + ', which held the previous file, is no longer there, so the edit survives only where you saved or committed it yourself.' }
-                'changed' { $backupPath + ' has changed since the update and no longer holds the previous file, so the edit survives only where you saved or committed it yourself.' }
-                default { $backupPath + ' could not be read, so whether it still holds the previous file is unknown.' }
-            }
-            Write-PluriBotLine ('  A local mission edit was replaced. ' + $backupLine)
-        }
+        return
     }
-    Write-PluriBotLine '  Release notes:'
-    foreach ($note in $script:PluriBotReleaseNotes) { Write-PluriBotLine ('    - ' + $note) }
+    # A record written before the previous pair was kept names only the previous engine version, and one engine version is one engine
+    # unless the copy left an engine that was not a release's.
+    $fromPair = Get-PluriBotStateField $update 'FromPair'
+    $from = if ($null -ne $fromPair) { 'v' + $fromPair } else { 'engine version ' + $update.FromVersion }
+    $fromMarked = $null -ne $fromPair -and $fromPair.Split('-')[0].EndsWith("'")
+    $engineBackupSha256 = Get-PluriBotStateField $update 'EngineBackupSha256'
+    $engineChanged = $update.FromVersion -ne [int]$Identity.Version -or $fromMarked -or $null -ne $engineBackupSha256
+    if ((Get-PluriBotUpdateOffer $update).KeptMission) {
+        $own = Get-PluriBotStateOwnRelease $Identity.State
+        $release = if ($null -ne $own -and $own -cne 'none') { 'release v' + $own } else { 'the release' }
+        if ($engineChanged) { Write-PluriBotLine ('  Updated the engine from ' + $from + ' to ' + $pair + ', taking the engine of ' + $release + '. Your edited mission was kept.') }
+        else { Write-PluriBotLine ('  Applied ' + $release + ' without changing the engine. Your mission was kept. Before the update: ' + $from + '. Current copy: ' + $pair + '.') }
+        Write-PluriBotEngineBackupLine -Path $Path -BackupSha256 $engineBackupSha256
+        if ($null -eq (Get-PluriBotUpdateOffer $update).Offered) { Write-PluriBotLine '  The release did not change the mission your edit replaced.' }
+        else {
+            Write-PluriBotLine $(if ($null -eq $Identity.State.ReplacedMissionHash) { '  The release''s mission is offered; the mission your edit replaced is not known.' } else { '  The release''s mission differs from the one your edit replaced.' })
+            Write-PluriBotLine ('  Taking it keeps your edited file as ' + $Path + '.bkp, removes the test records and disarms the package. If you do not take it now, it is offered again only by a later update.')
+            $ancestor = Get-PluriBotMergeAncestor $Identity
+            if ($null -ne $ancestor.Files) { Write-PluriBotLine '  Merging asks the AI host to combine your edit with the release''s mission, seeing what each side changed from the mission your edit replaced. You review the result before anything is written.' }
+            else { Write-PluriBotLine ('  Merging asks the AI host to combine your edit with the release''s mission. The mission your edit replaced is not available (' + $ancestor.Reason + '), so it compares only the two versions. You review the result before anything is written.') }
+        }
+        # The kept mission is the user's own, so only the engine's notes apply, and only when the engine changed.
+        Write-PluriBotReleaseNotes -Engine:$engineChanged
+
+        return
+    }
+    Write-PluriBotLine ('  Updated from ' + $from + ' to ' + $pair + '.')
+    Write-PluriBotEngineBackupLine -Path $Path -BackupSha256 $engineBackupSha256
+    $missionChanged = $null -eq $update.FromMissionHash -or $update.FromMissionHash -cne $Identity.MissionSha256
+    $missionLine = if ($null -eq $update.FromMissionHash) { '  Whether the mission changed is unknown: the previous published mission is not known.' }
+    elseif ($missionChanged) { '  THE MISSION CHANGED. Review it before arming.' }
+    else { '  The mission did not change.' }
+    Write-PluriBotLine $missionLine
+    if ($update.ReplacedEdit) {
+        $backupPath = $Path + '.bkp'
+        # An update that replaces an edit always writes or keeps the .bkp, so it is the only place this release puts the edit, and the record holds its hash.
+        $backupState = 'missing'
+        if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
+            $backupState = 'changed'
+            try { if ((Get-PluriBotFileSha256 $backupPath) -ceq $update.BackupSha256) { $backupState = 'kept' } }
+            catch [IO.IOException], [UnauthorizedAccessException] { $backupState = 'unreadable' }
+        }
+        $backupLine = switch ($backupState) {
+            'kept' { 'The previous file is kept as ' + $backupPath + '.' }
+            'missing' { $backupPath + ', which held the previous file, is no longer there, so the edit survives only where you saved or committed it yourself.' }
+            'changed' { $backupPath + ' has changed since the update and no longer holds the previous file, so the edit survives only where you saved or committed it yourself.' }
+            default { $backupPath + ' could not be read, so whether it still holds the previous file is unknown.' }
+        }
+        Write-PluriBotLine ('  A local mission edit was replaced. ' + $backupLine)
+    }
+    # Each half's notes describe its own changes, so a release that left a half unchanged does not repeat that half's notes.
+    Write-PluriBotReleaseNotes -Engine:$engineChanged -Mission $(if ($missionChanged) { $Identity } else { $null })
+}
+
+function Get-PluriBotFileSha256 {
+    param([Parameter(Mandatory)][string]$Path)
+
+    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path)))
+}
+
+function Write-PluriBotEngineBackupLine {
+    param([Parameter(Mandatory)][string]$Path, [AllowNull()][string]$BackupSha256)
+
+    # Show the backup only while it still holds the local package that Take replaced.
+    if ([string]::IsNullOrEmpty($BackupSha256)) { return }
+    $engineBackup = Get-PluriBotEngineBackupPath $Path
+    try { if ((Test-Path -LiteralPath $engineBackup -PathType Leaf) -and (Get-PluriBotFileSha256 $engineBackup) -ceq $BackupSha256) { Write-PluriBotLine ('  The local package this update replaced is kept as ' + $engineBackup + '.') } }
+    # An engine backup that cannot be read is not reported as kept.
+    catch [IO.IOException], [UnauthorizedAccessException] { }
+}
+
+function Write-PluriBotReleaseNotes {
+    param([switch]$Engine, $Mission = $null)
+
+    # The engine's notes describe this engine and the mission's notes, from its PROJECT.json, the mission this copy holds.
+    $missionNotes = [string[]]@(if ($null -ne $Mission -and $null -ne $Mission.Project -and $null -ne $Mission.Project.PSObject.Properties['ReleaseNotes'] -and $null -ne $Mission.Project.ReleaseNotes) { $Mission.Project.ReleaseNotes })
+    if ($Engine -and $script:PluriBotReleaseNotes.Count -gt 0) {
+        Write-PluriBotLine ('  Release notes for engine version ' + $script:PluriBotEngineVersion + ':')
+        foreach ($note in $script:PluriBotReleaseNotes) { Write-PluriBotLine ('    - ' + $note) }
+    }
+    if ($missionNotes.Count -gt 0) {
+        Write-PluriBotLine ('  Release notes for the ' + $Mission.MissionId + ' mission' + $(if ($null -ne $Mission.MissionVersion) { ', mission version ' + $Mission.MissionVersion } else { '' }) + ':')
+        foreach ($note in $missionNotes) { Write-PluriBotLine ('    - ' + $note) }
+    }
 }
 
 function Get-PluriBotSecretWarnings {
