@@ -27,6 +27,7 @@ Delivers the slice "Composable AI bootstrap builder: Repository home" (feature r
 - The scripts only a release runs stay in the archive until step 2, which converts each for the v1-1 procedure or records its retirement (2026-11-21).
 - Every commit is authored with the user's contact address, which becomes public with the first push (2026-11-21).
 - What the import moves out of LocalAppData does not stay behind there (2026-11-21).
+- Each half of the pair carries its own release notes (2026-11-27). The engine keeps its notes, and a mission declares its own in its `PROJECT.json`, so a mission-only release can carry notes without an engine release. The what's-changed box shows a half's notes only when that half changed.
 
 Creating each repository, every push, every tag, every release publication and the final gist README write are outward-facing and each needs the user's explicit go-ahead when it comes up; this design authorizes none of them.
 
