@@ -9,9 +9,10 @@ $ErrorActionPreference = 'Stop'
 
 # The release-suite cases that read the hello-world base, which Pluri-Bot owns: the base carries the engine it was assembled from and
 # runs as a plain mission, the single-instance guard holds its folder, and its store view lists the engine file and the removable records
-# but no record of its own. The helper functions, the case runner and its filter included, are copied unchanged from the DLSS5-Bot release
-# suite, until the engine cases and their harness move here. The launches use isolated stores and a stub host; run this file only through
-# tools/Invoke-SuiteOffscreen.ps1.
+# but no record of its own; and the base beside DLSS packages built from a fixture mission that declares dlss5, in one store. The helper
+# functions, the case runner and its filter included, are copied unchanged from the DLSS5-Bot release suite, until the engine cases and
+# their harness move here, apart from the helpers that build the fixture's packages and record a release. The
+# launches use isolated stores and a stub host; run this file only through tools/Invoke-SuiteOffscreen.ps1.
 $UpdaterPath = [IO.Path]::GetFullPath($UpdaterPath)
 if ($EnginePath.Length -eq 0) { $EnginePath = Join-Path (Split-Path -Parent $UpdaterPath) 'engine.cmd' }
 $EnginePath = [IO.Path]::GetFullPath($EnginePath)
@@ -443,8 +444,99 @@ function Get-PluriBotLaunchStatus {
 
     return $line | ConvertFrom-Json
 }
+function Approve-PluriBotFixtureEngine {
+    param([Parameter(Mandatory=$true)]$Fixture)
+
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Fixture.Updater)) -Strict
+    $saved = @{ Console = $script:PluriBotConsole; Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue); Version = $script:PluriBotEngineVersion }
+    try {
+        $script:PluriBotConsole = New-PluriBotSubstitutedConsole @('y', 'Enter')
+        $script:PluriBotExecutingIdentity = $identity
+        $script:PluriBotExecutingEngineSha256 = $identity.EngineSha256
+        $script:PluriBotEngineVersion = $identity.Version
+        Invoke-PluriBotWithLocalAppData -Path $Fixture.LocalAppData -Action {
+            if ($identity.MissionId -ceq 'dlss5') {
+                $startup = Invoke-PluriBotStartupReconciliation -Path $Fixture.Updater -Executing $identity -CanAsk
+            }
+            else {
+                $startup = Invoke-PluriBotPlainStartup -Path $Fixture.Updater -Executing $identity
+            }
+            Assert-PluriBotTrue (-not $startup.Reexecute) 'First-use trust requested a re-execution.'
+        }
+    }
+    finally {
+        $script:PluriBotConsole = $saved.Console
+        $script:PluriBotExecutingIdentity = $saved.Identity
+        $script:PluriBotExecutingEngineSha256 = $saved.Engine
+        $script:PluriBotEngineVersion = $saved.Version
+    }
+}
+
+function ConvertTo-PluriBotUnmarkedBytes {
+    param([Parameter(Mandatory=$true)][byte[]]$Bytes)
+
+    # The package without its build mark, as a release build carries none.
+    $newline = [string][char]13 + [char]10
+    $lines = [Text.Encoding]::UTF8.GetString($Bytes).Split($newline, [StringSplitOptions]::None)
+    $kept = @($lines | Where-Object { -not $_.StartsWith('rem PLURI_BOT_' + 'BUILD=', [StringComparison]::Ordinal) })
+
+    return ,([Text.UTF8Encoding]::new($false).GetBytes([string]::Join($newline, $kept)))
+}
+
+function New-PluriBotHelloPackageBytes {
+    param([Parameter(Mandatory=$true)][int]$EngineVersion)
+
+    $text = [Text.Encoding]::UTF8.GetString($script:CandidateBytes)
+    $wrapper = 'rem PLURI_BOT_' + 'ENGINE_VERSION='
+    $payload = '$script:PluriBotEngineVersion = '
+    $text = $text.Replace($wrapper + $script:CandidateVersion + [char]13, $wrapper + $EngineVersion + [char]13)
+    $text = $text.Replace($payload + $script:CandidateVersion + [char]13, $payload + $EngineVersion + [char]13)
+
+    return ,([Text.UTF8Encoding]::new($false).GetBytes($text))
+}
+
+function New-PluriBotDlssPackageBytes {
+    param([int]$MissionVersion = 1, [switch]$Unmarked)
+
+    # The base's engine carrying the fixture mission that declares dlss5, at the given mission version.
+    $files = [ordered]@{ 'MISSION.md' = [IO.File]::ReadAllBytes((Join-Path $script:DlssFixturePath 'MISSION.md')) }
+    $project = [IO.File]::ReadAllText((Join-Path $script:DlssFixturePath 'PROJECT.json')) | ConvertFrom-Json -AsHashtable
+    $project['mission_version'] = $MissionVersion
+    $files['PROJECT.json'] = [Text.Encoding]::ASCII.GetBytes(($project | ConvertTo-Json -Compress -Depth 8) + [char]13 + [char]10)
+    $bytes = Set-PluriBotPackageSections -Bytes $script:CandidateBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $files) })
+    if ($Unmarked) { $bytes = ConvertTo-PluriBotUnmarkedBytes $bytes }
+
+    return ,$bytes
+}
+
+function Write-PluriBotRecordedRelease {
+    param([Parameter(Mandatory=$true)][string]$Folder, [Parameter(Mandatory=$true)][byte[]]$Package)
+
+    # The DLSS5-Bot repository's latest release as recorded responses, which only a store holding the test-store marker reads: its
+    # metadata and its two assets behind GitHub's asset redirect.
+    New-Item -ItemType Directory -Force $Folder | Out-Null
+    $identity = Get-PluriBotBootstrapIdentity -Bytes $Package
+    $hash = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Package))
+    $sum = [Text.Encoding]::ASCII.GetBytes($hash + '  DLSS5-Bot.cmd' + "`n")
+    [IO.File]::WriteAllBytes((Join-Path $Folder 'package.bin'), $Package)
+    [IO.File]::WriteAllBytes((Join-Path $Folder 'sum.bin'), $sum)
+    $assets = @([ordered]@{ id = 11; name = 'DLSS5-Bot.cmd'; size = $Package.Length; state = 'uploaded'; digest = ('sha256:' + $hash) }, [ordered]@{ id = 12; name = 'DLSS5-Bot.cmd.sha256'; size = $sum.Length; state = 'uploaded'; digest = $null })
+    $latest = [ordered]@{ tag_name = ('v' + (Get-PluriBotPairKey $identity)); draft = $false; prerelease = $false; assets = $assets }
+    [IO.File]::WriteAllText((Join-Path $Folder 'latest.json'), ($latest | ConvertTo-Json -Depth 5 -Compress), [Text.UTF8Encoding]::new($false))
+    $api = 'https://api.github.com/repos/astenlund/DLSS5-Bot'
+    $assetHost = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/'
+    $responses = [ordered]@{}
+    $responses[$api + '/releases/latest'] = @{ status = 200; body = 'latest.json' }
+    $responses[$api + '/releases/assets/11'] = @{ status = 302; location = ($assetHost + 'package') }
+    $responses[$api + '/releases/assets/12'] = @{ status = 302; location = ($assetHost + 'sum') }
+    $responses[$assetHost + 'package'] = @{ status = 200; body = 'package.bin' }
+    $responses[$assetHost + 'sum'] = @{ status = 200; body = 'sum.bin' }
+    [IO.File]::WriteAllText((Join-Path $Folder 'index.json'), ($responses | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+}
+
 New-Item -ItemType Directory -Force $script:ScratchRoot | Out-Null
 $script:Library = $null
+$script:DlssFixturePath = Join-Path $PSScriptRoot 'fixtures\dlss5-mission'
 
 try {
     $script:Library = New-PluriBotCandidateLibrary -Path $UpdaterPath
@@ -517,6 +609,233 @@ try {
             }
         }
         finally { $script:PluriBotOpenFile = $savedOpen }
+    }
+
+    Invoke-PluriBotCase 'package a hello-world base and a DLSS package sharing a pair launch in either order on a fresh store' {
+        $dlss = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion $script:CandidateIdentity.MissionVersion -Unmarked) -Strict
+        Assert-PluriBotTrue ($dlss.Version -eq $script:CandidateIdentity.Version -and $dlss.MissionVersion -eq $script:CandidateIdentity.MissionVersion) 'The DLSS package does not share the base''s pair.'
+        foreach ($order in @('hello-first', 'dlss-first')) {
+            $hello = New-PluriBotIsolatedLaunchFixture -Name ('shared-pair-' + $order + '-hello')
+            $game = New-PluriBotIsolatedLaunchFixture -Name ('shared-pair-' + $order + '-dlss')
+            $game.Updater = Join-Path $game.Game 'DLSS5-Bot.cmd'
+            [IO.File]::WriteAllBytes($game.Updater, $dlss.Bytes)
+            $game.LocalAppData = $hello.LocalAppData
+            $game.MachineDirectory = $hello.MachineDirectory
+            $copies = if ($order -ceq 'hello-first') { @($hello, $game) } else { @($game, $hello) }
+
+            $unanswered = Invoke-PluriBotIsolatedLaunch -Fixture $copies[0] -Arguments @('--internal-status')
+            Assert-PluriBotTrue ($unanswered.ExitCode -eq 4 -and $unanswered.StandardError.Contains('Trusting this package''s engine was declined')) "The first launch did not reach the engine trust question ($order): $($unanswered.StandardError)"
+            Approve-PluriBotFixtureEngine $copies[0]
+            $expected = if ($order -ceq 'hello-first') { @('hello-world', 'dlss5') } else { @('dlss5', 'hello-world') }
+            for ($index = 0; $index -lt $copies.Count; $index++) {
+                Assert-PluriBotEqual (Get-PluriBotLaunchStatus $copies[$index]).mission_id $expected[$index] "The launch did not keep its mission ($order)."
+                Invoke-PluriBotWithLocalAppData -Path $hello.LocalAppData -Action {
+                    $trust = (Read-PluriBotTrustState).Trust
+                    Assert-PluriBotTrue ($trust.Releases.Count -eq 0 -and $trust.EngineEntries[[int]$script:CandidateVersion] -ceq $script:CandidateIdentity.EngineSha256) "The launch recorded a release or lost the shared engine record ($order)."
+                }
+            }
+        }
+    }
+
+    Invoke-PluriBotCase 'package a hello-world launch beside a newer DLSS release leaves its mission and the shared AppData copy unchanged' {
+        $fixture = New-PluriBotIsolatedLaunchFixture -Name 'base-beside-dlss' -StubBody @('exit /b 0')
+        $newer = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion ([int]$script:CandidateIdentity.MissionVersion + 1) -Unmarked) -Strict
+        $slot = Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'
+        [IO.File]::WriteAllBytes($slot, $newer.Bytes)
+        Write-PluriBotMachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Whole @{ (Get-PluriBotPairKey $newer) = $newer.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 } -History @{ 'hello-world' = @([int]$script:CandidateVersion); 'dlss5' = @([int]$script:CandidateVersion) }
+        # A status launch and a run of the base, each through its own startup.
+        $status = Get-PluriBotLaunchStatus $fixture
+        Assert-PluriBotEqual (Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 'The base''s new-package box could not be accepted.'
+        $base = [IO.File]::ReadAllBytes($fixture.Updater)
+        $run = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', (Get-PluriBotLaunchStatus $fixture).expect)
+        Assert-PluriBotEqual $run.ExitCode 0 "The base did not run beside a newer DLSS release: $($run.StandardOutput) $($run.StandardError)"
+        $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+        Assert-PluriBotTrue ($after.MissionId -ceq 'hello-world' -and $after.MissionSha256 -ceq (Get-PluriBotBootstrapIdentity -Bytes $base).MissionSha256) "The base's launches changed its mission: $($run.StandardOutput)"
+        Assert-PluriBotTrue ([Linq.Enumerable]::SequenceEqual[byte]([byte[]][IO.File]::ReadAllBytes($slot), [byte[]]$newer.Bytes)) 'The base''s launches changed the shared AppData copy.'
+    }
+
+    Invoke-PluriBotCase 'package an older unrecorded DLSS engine is admitted after a newer hello-world engine' {
+        $hello = New-PluriBotIsolatedLaunchFixture -Name 'newer-hello-first'
+        $game = New-PluriBotIsolatedLaunchFixture -Name 'older-dlss-second'
+        $game.Updater = Join-Path $game.Game 'DLSS5-Bot.cmd'
+        $game.LocalAppData = $hello.LocalAppData
+        $game.MachineDirectory = $hello.MachineDirectory
+        $older = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -Unmarked) -Strict
+        $newerVersion = [int]$older.Version + 1
+        $newer = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotHelloPackageBytes -EngineVersion $newerVersion) -Strict
+        [IO.File]::WriteAllBytes($hello.Updater, $newer.Bytes)
+        [IO.File]::WriteAllBytes($game.Updater, $older.Bytes)
+
+        Approve-PluriBotFixtureEngine $hello
+        $status = Get-PluriBotLaunchStatus $hello
+        Assert-PluriBotTrue ($status.mission_id -ceq 'hello-world' -and $status.version -eq $newerVersion) 'The newer hello-world package did not start.'
+        Invoke-PluriBotWithLocalAppData -Path $hello.LocalAppData -Action {
+            $trust = (Read-PluriBotTrustState).Trust
+            Assert-PluriBotTrue ($trust.EngineEntries.Count -eq 1 -and $trust.EngineEntries[$newerVersion] -ceq $newer.EngineSha256 -and $trust.MissionEngines['hello-world'].Contains($newerVersion)) 'The first launch did not record the newer hello-world engine alone.'
+            Assert-PluriBotTrue ($trust.Releases.Count -eq 0 -and -not $trust.MissionEngines.ContainsKey('dlss5')) 'The hello-world launch wrote DLSS trust.'
+        }
+
+        $unanswered = Invoke-PluriBotIsolatedLaunch -Fixture $game -Arguments @('--internal-status')
+        Assert-PluriBotTrue ($unanswered.ExitCode -eq 4 -and $unanswered.StandardError.Contains('Trusting this package''s engine was declined')) "The older DLSS engine did not reach the first-use question: $($unanswered.StandardError)"
+        Approve-PluriBotFixtureEngine $game
+        $status = Get-PluriBotLaunchStatus $game
+        Assert-PluriBotTrue ($status.mission_id -ceq 'dlss5' -and $status.version -eq $older.Version) 'The older DLSS package did not start.'
+        Invoke-PluriBotWithLocalAppData -Path $hello.LocalAppData -Action {
+            $trust = (Read-PluriBotTrustState).Trust
+            Assert-PluriBotEqual $trust.EngineEntries[[int]$older.Version] $older.EngineSha256 'First use did not record the older DLSS engine.'
+            Assert-PluriBotEqual $trust.EngineEntries[$newerVersion] $newer.EngineSha256 'Admitting the older DLSS engine changed the newer hello-world engine record.'
+            Assert-PluriBotTrue ($trust.Releases.Count -eq 0 -and -not $trust.MissionEngines.ContainsKey('dlss5')) 'The unverified DLSS copy wrote a release record or a DLSS mission history entry.'
+        }
+    }
+
+    Invoke-PluriBotCase 'package a newer hello-world engine converted to DLSS still lets the older DLSS copy take its successor' {
+        $fixture = New-PluriBotIsolatedLaunchFixture -Name 'base-turned-dlss'
+        $game = New-PluriBotIsolatedLaunchFixture -Name 'base-turned-dlss-older-game'
+        $game.Updater = Join-Path $game.Game 'DLSS5-Bot.cmd'
+        $game.LocalAppData = $fixture.LocalAppData
+        $game.MachineDirectory = $fixture.MachineDirectory
+        $older = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -Unmarked) -Strict
+        [IO.File]::WriteAllBytes($game.Updater, $older.Bytes)
+        Write-PluriBotMachineTrustFixture -MachineDirectory $game.MachineDirectory -Whole @{ (Get-PluriBotPairKey $older) = $older.Sha256 }
+        $null = Get-PluriBotLaunchStatus $game
+
+        $newerVersion = [int]$older.Version + 1
+        [IO.File]::WriteAllBytes($fixture.Updater, (New-PluriBotHelloPackageBytes -EngineVersion $newerVersion))
+        Approve-PluriBotFixtureEngine $fixture
+        $status = Get-PluriBotLaunchStatus $fixture
+        Assert-PluriBotEqual ([int]$status.version) $newerVersion 'The fixture did not launch on the newer engine.'
+
+        $edits = Join-Path $fixture.Root 'edits'
+        New-Item -ItemType Directory -Force $edits | Out-Null
+        Copy-Item -LiteralPath (Join-Path $script:DlssFixturePath 'MISSION.md') -Destination $edits
+        $project = [IO.File]::ReadAllText((Join-Path $script:DlssFixturePath 'PROJECT.json')) | ConvertFrom-Json -AsHashtable
+        $project['tests'] = ([IO.File]::ReadAllText((Join-Path $MissionPath 'PROJECT.json')) | ConvertFrom-Json -AsHashtable)['tests']
+        [IO.File]::WriteAllText((Join-Path $edits 'PROJECT.json'), ($project | ConvertTo-Json -Compress -Depth 8) + "`r`n", [Text.ASCIIEncoding]::new())
+        $absorb = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-absorb', $status.expect, $edits)
+        Assert-PluriBotEqual $absorb.ExitCode 0 "The newer base did not absorb the DLSS mission: $($absorb.StandardOutput) $($absorb.StandardError)"
+        $renamed = Join-Path $fixture.Game 'DLSS5-Bot.cmd'
+        Move-Item -LiteralPath $fixture.Updater -Destination $renamed
+        $backup = $fixture.Updater + '.bkp'
+        if (Test-Path -LiteralPath $backup -PathType Leaf) { Move-Item -LiteralPath $backup -Destination ($renamed + '.bkp') }
+        $fixture.Updater = $renamed
+        $status = Get-PluriBotLaunchStatus $fixture
+        Assert-PluriBotTrue ($status.mission_id -ceq 'dlss5' -and $status.version -eq $newerVersion) 'The converted copy did not launch as DLSS on the newer engine.'
+        $converted = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($renamed)) -Strict
+        Assert-PluriBotEqual (Get-PluriBotStateOwnRelease $converted.State) 'none' 'The converted copy recorded an own DLSS release.'
+        Invoke-PluriBotWithLocalAppData -Path $fixture.LocalAppData -Action {
+            $trust = (Read-PluriBotTrustState).Trust
+            Assert-PluriBotTrue ($trust.EngineEntries[$newerVersion] -ceq $converted.EngineSha256 -and $trust.MissionEngines['dlss5'].Contains([int]$older.Version) -and -not $trust.MissionEngines['dlss5'].Contains($newerVersion)) 'The converted copy changed the DLSS engine maximum.'
+        }
+
+        # Another game has advanced the canonical slot to a verified mission-only successor on the older engine.
+        $successor = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion ($older.MissionVersion + 1) -Unmarked) -Strict
+        Write-PluriBotMachineTrustFixture -MachineDirectory $game.MachineDirectory -Whole @{ (Get-PluriBotPairKey $successor) = $successor.Sha256 }
+        [IO.File]::WriteAllBytes((Join-Path $game.MachineDirectory 'DLSS5-Bot.cmd'), $successor.Bytes)
+        $status = Get-PluriBotLaunchStatus $game
+        $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($game.Updater)) -Strict
+        Assert-PluriBotTrue ($status.update_pending -and $after.PublishedSha256 -ceq $successor.Sha256 -and $after.EngineSha256 -ceq $older.EngineSha256) 'The older DLSS copy did not take the verified successor on its engine.'
+    }
+
+    Invoke-PluriBotCase 'package a DLSS mission absorbed into the hello-world base records no DLSS release, runs only once renamed, and its worker stages a DLSS release' {
+        $edits = Join-Path $script:ScratchRoot 'dlss-absorb-edits'
+        New-Item -ItemType Directory -Force $edits | Out-Null
+        Copy-Item -LiteralPath (Join-Path $script:DlssFixturePath 'MISSION.md') -Destination $edits
+        # The base's test file stays in the package, so the dropped PROJECT.json keeps declaring it.
+        $project = [IO.File]::ReadAllText((Join-Path $script:DlssFixturePath 'PROJECT.json')) | ConvertFrom-Json -AsHashtable
+        $project['tests'] = ([IO.File]::ReadAllText((Join-Path $MissionPath 'PROJECT.json')) | ConvertFrom-Json -AsHashtable)['tests']
+        [IO.File]::WriteAllText((Join-Path $edits 'PROJECT.json'), ($project | ConvertTo-Json -Compress -Depth 8) + "`r`n", [Text.ASCIIEncoding]::new())
+        $helloEdit = Join-Path $script:ScratchRoot 'dlss-absorb-hello-edit'
+        New-Item -ItemType Directory -Force $helloEdit | Out-Null
+        [IO.File]::WriteAllText((Join-Path $helloEdit 'MISSION.md'), [IO.File]::ReadAllText((Join-Path $MissionPath 'MISSION.md')).Replace('{{package_dir}}', '{{package_dir}} (edited)'))
+        foreach ($history in @('first-edit', 'after-hello-edit')) {
+            $fixture = New-PluriBotIsolatedLaunchFixture -Name ('dlss-absorb-' + $history) -StubBody @('exit /b 0')
+            Write-PluriBotMachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+            if ($history -ceq 'after-hello-edit') {
+                $absorb = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-absorb', (Get-PluriBotLaunchStatus $fixture).expect, $helloEdit)
+                Assert-PluriBotEqual $absorb.ExitCode 0 "The base did not absorb a hello-world edit: $($absorb.StandardOutput) $($absorb.StandardError)"
+            }
+            $absorb = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-absorb', (Get-PluriBotLaunchStatus $fixture).expect, $edits)
+            Assert-PluriBotEqual $absorb.ExitCode 0 "The base did not absorb the DLSS mission ($history): $($absorb.StandardOutput) $($absorb.StandardError)"
+            $copy = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater)) -Strict
+            Assert-PluriBotTrue ($copy.MissionId -ceq 'dlss5' -and $copy.State.MissionEdited -and (Get-PluriBotStateOwnRelease $copy.State) -ceq 'none') "The absorbed DLSS mission did not record the no-DLSS-release value ($history)."
+            # Execute under the base's file name refuses with the rename instruction.
+            $refused = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', (Get-PluriBotExpectationToken $copy))
+            Assert-PluriBotTrue ($refused.ExitCode -eq 4 -and $refused.StandardError.Contains('declares the file name DLSS5-Bot.cmd, so it runs only under that name')) "Execute was not refused for the file name ($history): $($refused.StandardError)"
+            $renamed = Join-Path $fixture.Game 'DLSS5-Bot.cmd'
+            Move-Item -LiteralPath $fixture.Updater -Destination $renamed
+            $backup = $fixture.Updater + '.bkp'
+            if (Test-Path -LiteralPath $backup -PathType Leaf) { Move-Item -LiteralPath $backup -Destination ($renamed + '.bkp') }
+            $fixture.Updater = $renamed
+            $status = Get-PluriBotLaunchStatus $fixture
+            Assert-PluriBotTrue ($status.mission_id -ceq 'dlss5' -and $status.mission_edited) "The renamed copy did not start as an edited DLSS copy ($history)."
+            $arm = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-arm', $status.expect)
+            Assert-PluriBotEqual $arm.ExitCode 0 "The renamed copy did not arm ($history): $($arm.StandardOutput) $($arm.StandardError)"
+            $run = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', $status.expect) -Environment @{ PLURI_BOT_TEST_RECORDED_RESPONSES = $null }
+            Assert-PluriBotEqual $run.ExitCode 0 "The renamed copy did not run offline ($history): $($run.StandardOutput) $($run.StandardError)"
+
+            $copy = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($renamed)) -Strict
+            $release = New-PluriBotDlssPackageBytes -MissionVersion $copy.MissionVersion -Unmarked
+            $releaseIdentity = Get-PluriBotBootstrapIdentity -Bytes $release -Strict
+            $pair = Get-PluriBotPairKey $releaseIdentity
+            Assert-PluriBotEqual $pair (Get-PluriBotPairKey $copy) 'The release does not carry the pair the copy embeds.'
+            $responses = Join-Path $fixture.Root 'responses'
+            Write-PluriBotRecordedRelease -Folder $responses -Package $release
+            $saved = @{
+                Self = $script:PluriBotSelfPath
+                FileName = $script:PluriBotSelfFileName
+                Identity = (Get-Variable -Name PluriBotExecutingIdentity -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+                Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+                Startup = $script:PluriBotStartup
+                Agent = $script:PluriBotSelectedAgent
+                Channel = $script:PluriBotChannel
+                Worker = (Get-Variable -Name PluriBotWorker -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+                Responses = [Environment]::GetEnvironmentVariable('PLURI_BOT_TEST_RECORDED_RESPONSES', 'Process')
+            }
+            try {
+                $script:PluriBotSelfPath = $renamed
+                $script:PluriBotSelfFileName = 'DLSS5-Bot.cmd'
+                $script:PluriBotExecutingIdentity = $copy
+                $script:PluriBotExecutingEngineSha256 = $copy.EngineSha256
+                $script:PluriBotSelectedAgent = [pscustomobject]@{ Kind = 'claude' }
+                $script:PluriBotChannel = $null
+                [Environment]::SetEnvironmentVariable('PLURI_BOT_TEST_RECORDED_RESPONSES', $responses, 'Process')
+                Invoke-PluriBotWithLocalAppData -Path $fixture.LocalAppData -Action {
+                    $script:PluriBotStartup = Invoke-PluriBotStartupReconciliation -Path $renamed -Executing $copy
+                    $script:PluriBotExecutingIdentity = $script:PluriBotStartup.Executing
+                    & {
+                        # Production setup creates the channel. Run its worker synchronously and suppress the Windows toast.
+                        function Invoke-PluriBotWindowsToast { param($Message) return $true }
+                        function Start-PluriBotUpdateWorker {
+                            param($Channel, $BootstrapPath)
+                            Assert-PluriBotEqual $BootstrapPath $renamed 'Setup dispatched the worker for another copy.'
+                            Assert-PluriBotEqual (Invoke-PluriBotBackgroundFetch -LaunchId $Channel.LaunchId -CompletionToken $Channel.CompletionToken) 0 'The worker did not complete its channel.'
+
+                            return [pscustomobject]@{ State = 'started'; Process = $null }
+                        }
+                        try {
+                            $notification = Prepare-PluriBotAgentNotification -BootstrapPath $renamed
+                            Assert-PluriBotTrue ($null -ne $script:PluriBotChannel) "The renamed copy did not create a channel ($history): $notification"
+                            $result = Read-PluriBotChannelStatus $script:PluriBotChannel
+                            Assert-PluriBotTrue ($result['state'] -ceq 'staged' -and $result['staged_release'] -ceq $pair -and -not $result.Contains('current_release')) "The renamed copy did not stage its embedded pair without naming a current release ($history): $($result | ConvertTo-Json -Compress)"
+                        }
+                        finally {
+                            if ($null -ne $script:PluriBotChannel) { Complete-PluriBotLaunchChannel -Channel $script:PluriBotChannel }
+                        }
+                    }
+                }
+            }
+            finally {
+                $script:PluriBotSelfPath = $saved.Self
+                $script:PluriBotSelfFileName = $saved.FileName
+                $script:PluriBotExecutingIdentity = $saved.Identity
+                $script:PluriBotExecutingEngineSha256 = $saved.Engine
+                $script:PluriBotStartup = $saved.Startup
+                $script:PluriBotSelectedAgent = $saved.Agent
+                $script:PluriBotChannel = $saved.Channel
+                $script:PluriBotWorker = $saved.Worker
+                [Environment]::SetEnvironmentVariable('PLURI_BOT_TEST_RECORDED_RESPONSES', $saved.Responses, 'Process')
+            }
+        }
     }
 
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
