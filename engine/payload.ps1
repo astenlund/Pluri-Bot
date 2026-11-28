@@ -3225,6 +3225,16 @@ function Invoke-PluriBotInternalDispatch {
 
                 return (Invoke-PluriBotNotesValidation -UpdaterPath $SelfPath)
             }
+            '--internal-live-check' {
+                # No argument: only the canonical copy checks the latest release against its own bytes.
+                if ($ArgumentCount -ne 1 -or -not (Test-PluriBotSlotPath $SelfPath)) {
+                    [Console]::Error.WriteLine(('Usage: run the canonical ' + $script:PluriBotCanonicalFileName + ' in ' + (Get-PluriBotStorePath) + ' with --internal-live-check and no other argument. Nothing was checked.'))
+
+                    return 2
+                }
+
+                return (Invoke-PluriBotLiveCheck -Path $SelfPath)
+            }
             default { return 2 }
         }
     }
@@ -5945,6 +5955,30 @@ function Get-PluriBotRemoteCandidate {
     $identity | Add-Member -NotePropertyName ReleaseTag -NotePropertyValue $tag
 
     return $identity
+}
+
+function Invoke-PluriBotLiveCheck {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # The release procedure's live check: the canonical copy reads and verifies the latest release through the reader every copy's worker
+    # uses, and reports whether that release is the copy's own bytes. It stages, applies and writes nothing, takes no lock and makes no first
+    # use, so it needs no game copy. It prints one JSON line; the exit code is 0 only when the release is current.
+    $own = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($Path)) -Strict
+    $result = [ordered]@{ outcome = ''; tag = $null; release_sha256 = $null; copy_sha256 = $own.Sha256; category = $null; reason = $null }
+    try {
+        $remote = Get-PluriBotRemoteCandidate
+        $result.tag = $remote.ReleaseTag
+        $result.release_sha256 = $remote.Sha256
+        $result.outcome = if ($remote.Sha256 -ceq $own.Sha256) { 'current' } else { 'other-release' }
+    }
+    catch {
+        $result.outcome = 'refused'
+        $result.category = Get-PluriBotWorkerFailureCategory $_.Exception
+        $result.reason = Get-PluriBotInnermostMessage $_.Exception
+    }
+    [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))
+
+    return $(if ($result.outcome -ceq 'current') { 0 } else { 1 })
 }
 
 function Test-PluriBotEngineRecordCollision {
