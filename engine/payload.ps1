@@ -5813,7 +5813,9 @@ function Get-PluriBotAssetRedirectTarget {
     $uri = $null
     if ([string]::IsNullOrEmpty($Location) -or -not [Uri]::TryCreate($Location, [UriKind]::Absolute, [ref]$uri)) { throw (New-PluriBotReleaseRefusal 'The release asset download redirected without an absolute target.' 'http') }
     $hostAllowed = @($script:PluriBotReleaseAssetHosts | Where-Object { [string]::Equals($_, $uri.IdnHost, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 1
-    if ($uri.Scheme -cne 'https' -or $uri.UserInfo.Length -gt 0 -or -not $uri.IsDefaultPort -or -not $hostAllowed) { throw (New-PluriBotReleaseRefusal ('The release asset download redirected to ' + $uri.Scheme + '://' + $uri.IdnHost + ', which is not a GitHub release asset host over HTTPS.') 'http') }
+    if ($uri.Scheme -cne 'https' -or -not $hostAllowed) { throw (New-PluriBotReleaseRefusal ('The release asset download redirected to ' + $uri.Scheme + '://' + $uri.IdnHost + ', which is not a GitHub release asset host over HTTPS.') 'http') }
+    if ($uri.UserInfo.Length -gt 0) { throw (New-PluriBotReleaseRefusal ('The release asset download redirected to https://' + $uri.IdnHost + ' with user information in its target.') 'http') }
+    if (-not $uri.IsDefaultPort) { throw (New-PluriBotReleaseRefusal ('The release asset download redirected to https://' + $uri.IdnHost + ' on port ' + $uri.Port + ', which is not the default HTTPS port.') 'http') }
 
     return $uri.OriginalString
 }
