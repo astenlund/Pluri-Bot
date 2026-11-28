@@ -1,0 +1,32 @@
+name: Release draft
+
+# A pushed engine release tag joins the engine and assembles the hello-world base from the tagged commit, checks them against the release
+# record and creates the release as a draft. Publishing it is a separate step the author takes (tools/Publish-EngineRelease.ps1).
+on:
+  push:
+    tags:
+      - 'v[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the engine file and the hello-world base
+        shell: pwsh
+        run: ./tools/Build-Release.ps1 -ReleaseCandidate $env:GITHUB_SHA
+      - name: Run the release checks
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: ./tools/Test-EngineRelease.ps1 -Tag $env:RELEASE_TAG
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: ./tools/New-EngineDraft.ps1 -Tag $env:RELEASE_TAG
