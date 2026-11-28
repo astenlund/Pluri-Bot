@@ -6,7 +6,7 @@ Minor findings from the v65 release review of the notes check's missing outcome 
 
 ## Mission
 
-- `MISSION.md`'s game notes rules tell the agent not to create the game notes in a session with a user request appended to its prompt, since such a session never creates them, while the unchanged rule a few lines below says "After using online research, update sources_checked without asking", and `sources_checked` is a game-notes key. A task that needs online research in a game folder without `DLSS5-ADDER.md` therefore gets two conflicting instructions. A fix qualifies one rule, for example so that research in a session that must not create the game notes is reported to the user rather than recorded.
+- `MISSION.md`'s game notes rules tell the agent not to create the game notes in a session with a user request appended to its prompt, since such a session never creates them, while the unchanged rule a few lines below says "After using online research, update sources_checked without asking", and `sources_checked` is a game-notes key. A task that needs online research in a game folder without `DLSS5-Bot.md` therefore gets two conflicting instructions. A fix qualifies one rule, for example so that research in a session that must not create the game notes is reported to the user rather than recorded.
 
 ## Tests
 
