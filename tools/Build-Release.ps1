@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 # the build is refused unless HEAD is that commit and the sources are clean; without it the base is the dev kind and carries the engine mark.
 # Joining and assembly read the working tree, untracked and ignored files included, so build-record.json says whether the engine source, the
 # mission folder and the build scripts matched HEAD.
+# The build refuses a base whose parsed project lacks approval mode default or declares a target, before it writes a .sha256 file or the record.
+# It also refuses, at the same point, unless every file of missions/hello-world/ and the assembled base hold only ASCII bytes.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $commit = (& git -C $repository rev-parse HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[0-9a-f]{40}$') { throw "Git cannot read the HEAD of $repository" }
@@ -34,6 +36,17 @@ $baseIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($b
 $expectedMark = if ($kind -ceq 'release') { $null } else { $kind }
 if ($baseIdentity.EngineSha256 -cne $engineSha256) { throw "The base engine $($baseIdentity.EngineSha256) differs from the engine file $engineSha256." }
 if ($baseIdentity.Sha256 -cne $baseIdentity.PublishedSha256 -or $baseIdentity.MissionId -cne 'hello-world' -or $baseIdentity.PackageFile -cne [IO.Path]::GetFileName($base) -or $baseIdentity.Mark -cne $expectedMark) { throw "The base is not a published hello-world package of the $kind kind." }
+if ($baseIdentity.Project.ApprovalMode -cne 'default' -or $null -ne $baseIdentity.Project.Target) { throw "The base's project has approval mode $($baseIdentity.Project.ApprovalMode) and $(if ($null -eq $baseIdentity.Project.Target) { 'no target' } else { 'a target' }), not approval mode default and no target." }
+# Latin-1 decodes every byte to its own code point while ASCII decodes a byte above 127 to '?', so the two texts differ exactly when a file
+# holds such a byte.
+$missionFolder = Join-Path $repository 'missions\hello-world'
+$nonAsciiFiles = @(foreach ($file in @(@(Get-ChildItem -LiteralPath $missionFolder -File -Recurse -Force | ForEach-Object FullName) + $base)) {
+    $fileBytes = [IO.File]::ReadAllBytes($file)
+    if (-not [string]::Equals([Text.Encoding]::Latin1.GetString($fileBytes), [Text.Encoding]::ASCII.GetString($fileBytes), [StringComparison]::Ordinal)) {
+        if ($file -ceq $base) { $file } else { [IO.Path]::GetRelativePath($repository, $file).Replace('\', '/') }
+    }
+})
+if ($nonAsciiFiles.Count -gt 0) { throw "The hello-world mission files and the base must hold only ASCII bytes, but these hold a byte above 127: $($nonAsciiFiles -join ', ')." }
 $utf8 = [Text.UTF8Encoding]::new($false)
 foreach ($file in @(@($engine, $engineSha256), @($base, $baseIdentity.Sha256))) {
     [IO.File]::WriteAllText($file[0] + '.sha256', $file[1] + '  ' + [IO.Path]::GetFileName($file[0]) + "`n", $utf8)
