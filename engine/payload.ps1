@@ -4842,10 +4842,6 @@ function Read-PluriBotSharedBootstrapState {
         try { $null = Get-PluriBotPathSnapshot -Path (Get-PluriBotStorePath 'updates') -Directory -AllowMissing }
         catch { return [pscustomobject]@{ Machine = $machine; Canonical = $canonical; CanonicalSnapshot = $canonicalSnapshot; CanonicalMalformed = $malformed; Stage = $null; RemoteUnavailable = $true } }
     }
-    # A third process that holds stage.json open makes this read throw a sharing violation, even with AllowUnavailable, so a startup stops
-    # before it can hand off to an engine another window installed. The user decided in the Local engine changes review of 2026-11-27 that
-    # this launch may fail closed when its message is clear and a relaunch resolves it: it writes nothing, and a relaunch succeeds once the
-    # file is released.
     $stage = if ($malformed) { $null } else { Read-PluriBotStageState $machine.Trust }
 
     return [pscustomobject]@{ Machine = $machine; Canonical = $canonical; CanonicalSnapshot = $canonicalSnapshot; CanonicalMalformed = $malformed; Stage = $stage; RemoteUnavailable = $false }
@@ -5585,8 +5581,7 @@ function Invoke-PluriBotStartupReconciliation {
                 }
             }
             # A launch makes at most one engine transition: a re-executed launch whose decision would install a release refuses here, before
-            # any skip, guard, admission or write, and the next launch updates. The user chose this rule, which stops the launch with the
-            # restart message, in the Local engine changes review of 2026-11-27.
+            # any skip, guard, admission or write, and the next launch updates.
             if ($reexecuted -and -not $localKeep -and $decision.Action -cin @('adopt', 'promote-stage')) { throw [IO.InvalidDataException]::new('A newer bootstrap appeared during re-execution. Restart to activate it.') }
             if ($null -ne $ask -or $decision.Action -cin @('prompt', 'prompt-engine')) {
                 if ($null -eq $ask) { $ask = $decision.Action }
