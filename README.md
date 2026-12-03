@@ -9,4 +9,4 @@ This repository holds the engine source and the hello-world mission, from which 
 
 [DLSS5-Bot](https://github.com/astenlund/DLSS5-Bot), the DLSS 5 mission, vendors this engine. Descendants may take the Foo-Bot form.
 
-The last released engine is the imported legacy v67 engine, released here as `legacy-v67`. The engine's new version line starts at v1, in which the engine file assembles packages itself. See `AGENTS.md` for the layout and the working rules, and `docs/repository-home/` for the design of this repository's creation.
+The imported legacy v67 engine is released here as `legacy-v67`. The engine's new version line starts at v1, in which the engine file assembles packages itself. Each release of the new line is tagged `v<engine>`, and `records/releases/` holds its record. See `AGENTS.md` for the layout and the working rules, and `docs/repository-home/` for the design of this repository's creation.
