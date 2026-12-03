@@ -856,8 +856,12 @@ try {
         $build = {
             param([string]$Candidate)
             $text = (& pwsh -NoProfile -File (Join-Path $tree 'tools\Build-Release.ps1') -OutputDirectory $output -ReleaseCandidate $Candidate 2>&1 | Out-String)
+            $exitCode = $LASTEXITCODE
+            # The error view wraps a message at the console width, at a point that moves with the scratch path's length, so the lines are
+            # joined back, without the view's gutter, before the reason is looked for.
+            $flat = (($text -split "`n" | ForEach-Object { $_.Trim().TrimStart('|').Trim() }) -join ' ')
 
-            return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = $text }
+            return [pscustomobject]@{ ExitCode = $exitCode; Text = $flat }
         }
         $cases = [ordered]@{
             'a candidate that names no commit' = @({ }, 'no-such-commit', 'does not name a commit')
