@@ -9,10 +9,14 @@ $ErrorActionPreference = 'Stop'
 
 # The release-suite cases that read the hello-world base, which Pluri-Bot owns: the base carries the engine it was assembled from and
 # runs as a plain mission, the single-instance guard holds its folder, and its store view lists the engine file and the removable records
-# but no record of its own; and the base beside DLSS packages built from a fixture mission that declares dlss5, in one store. The helper
-# functions, the case runner and its filter included, are copied unchanged from the DLSS5-Bot release suite, until the engine cases and
-# their harness move here, apart from the helpers that build the fixture's packages and record a release. The
-# launches use isolated stores and a stub host; run this file only through tools/Invoke-SuiteOffscreen.ps1.
+# but no record of its own; and the base beside DLSS packages built from a fixture mission that declares dlss5, in one store. Most helper
+# functions, the case runner and its filter included, are copies of DLSS5-Bot's release-suite helpers, which this file keeps until the
+# engine cases and their harness move here. The copies make the DLSS names neutral, name the hello-world base's file name and display name
+# where DLSS5-Bot's helpers name the DLSS package, and leave the launch fixture without a release record for its copy. They also predate
+# later changes to DLSS5-Bot's helpers: the trust fixtures take no local engine and the armed state carries no own release. The helpers
+# that approve a fixture engine, build the fixture's packages and record a release (Approve-PluriBotFixtureEngine through
+# Write-PluriBotRecordedRelease) are this file's own. The launches use isolated stores and a stub host; run this file only through
+# tools/Invoke-SuiteOffscreen.ps1.
 $UpdaterPath = [IO.Path]::GetFullPath($UpdaterPath)
 if ($EnginePath.Length -eq 0) { $EnginePath = Join-Path (Split-Path -Parent $UpdaterPath) 'engine.cmd' }
 $EnginePath = [IO.Path]::GetFullPath($EnginePath)
@@ -444,6 +448,7 @@ function Get-PluriBotLaunchStatus {
 
     return $line | ConvertFrom-Json
 }
+
 function Approve-PluriBotFixtureEngine {
     param([Parameter(Mandatory=$true)]$Fixture)
 
