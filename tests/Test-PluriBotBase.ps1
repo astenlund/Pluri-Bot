@@ -21,7 +21,7 @@ $script:Passed = 0
 $script:Failures = [System.Collections.Generic.List[string]]::new()
 $script:CasesRun = 0
 $script:CaseTimes = [System.Collections.Generic.List[object]]::new()
-$script:ScratchBase = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/test-runs'))
+$script:ScratchBase = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Pluri-Bot/test-runs'))
 [IO.Directory]::CreateDirectory($script:ScratchBase) | Out-Null
 $script:ScratchRoot = Join-Path $script:ScratchBase ('pluri-bot-base-' + [Guid]::NewGuid().ToString('N'))
 
