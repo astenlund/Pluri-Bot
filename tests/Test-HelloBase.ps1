@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 # Runs the hello-world base's own test headless at a scratch location with an isolated store whose engine trust is already recorded,
 # and checks that the pass is recorded and that the base still arms headless without a question. It starts the package without a console window, so it runs directly.
-$scratchRoot = Join-Path ([IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DLSS5-ADDER/test-runs'))) ('hello-base-' + [Guid]::NewGuid().ToString('N'))
+$scratchRoot = Join-Path ([IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Pluri-Bot/test-runs'))) ('hello-base-' + [Guid]::NewGuid().ToString('N'))
 $store = Join-Path $scratchRoot 'localappdata'
 $folder = Join-Path $scratchRoot 'hello'
 $package = Join-Path $folder 'Pluri-Bot.cmd'
