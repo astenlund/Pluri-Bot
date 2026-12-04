@@ -15,7 +15,8 @@ $ErrorActionPreference = 'Stop'
 # where DLSS5-Bot's helpers name the DLSS package, and leave the launch fixture without a release record for its copy. They also predate
 # later changes to DLSS5-Bot's helpers: the trust fixtures take no local engine and the armed state carries no own release. The helpers
 # that approve a fixture engine, build the fixture's packages and record a release (Approve-PluriBotFixtureEngine through
-# Write-PluriBotRecordedRelease) are this file's own. The launches use isolated stores and a stub host; run this file only through
+# Write-PluriBotRecordedRelease) are this file's own, and so are the helpers that run the release tools against a stub gh
+# (New-PluriBotReleaseToolsFixture through New-PluriBotReleaseListingAnswer), which follow DLSS5-Bot's. The launches use isolated stores and a stub host; run this file only through
 # tools/Invoke-SuiteOffscreen.ps1.
 $UpdaterPath = [IO.Path]::GetFullPath($UpdaterPath)
 if ($EnginePath.Length -eq 0) { $EnginePath = Join-Path (Split-Path -Parent $UpdaterPath) 'engine.cmd' }
@@ -539,6 +540,54 @@ function Write-PluriBotRecordedRelease {
     [IO.File]::WriteAllText((Join-Path $Folder 'index.json'), ($responses | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 }
 
+function New-PluriBotReleaseToolsFixture {
+    param([Parameter(Mandatory=$true)][string]$Name)
+
+    # A copy of the release tools in a folder laid out as this repository, with an engine file, a base and their checksum files in build\,
+    # and tests\Stub-PluriBotGh.ps1 as gh first on the child's PATH, so a case runs a tool as the release workflow does without reaching
+    # GitHub through Invoke-PluriBotReleaseTool.
+    $root = Join-Path $script:ScratchRoot $Name
+    $stub = Join-Path $root 'stub'
+    $build = Join-Path $root 'build'
+    $null = New-Item -ItemType Directory -Force $build, $stub
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\tools') -Destination $root -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Stub-PluriBotGh.ps1') -Destination (Join-Path $stub 'gh.ps1')
+    foreach ($file in @('engine.cmd', 'Pluri-Bot.cmd')) {
+        $bytes = [Text.Encoding]::ASCII.GetBytes("fixture $file`r`n")
+        $hash = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
+        [IO.File]::WriteAllBytes((Join-Path $build $file), $bytes)
+        [IO.File]::WriteAllText((Join-Path $build ($file + '.sha256')), $hash + '  ' + $file + "`r`n", [Text.ASCIIEncoding]::new())
+    }
+
+    return [pscustomobject]@{ Root = $root; Stub = $stub; Build = $build }
+}
+
+function Invoke-PluriBotReleaseTool {
+    param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][string]$Tool, [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments, [Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Rules)
+
+    # Runs the fixture's copy of a tool against a plan of the stub's answers and returns its exit code, its output with the lines of the
+    # error view joined back without its gutter, and the gh calls it made, each as its arguments joined with single spaces.
+    $plan = Join-Path $Fixture.Root ('plan-' + [Guid]::NewGuid().ToString('N') + '.json')
+    $log = $plan + '.log'
+    [IO.File]::WriteAllText($plan, (ConvertTo-Json -InputObject ([ordered]@{ log = $log; rules = @($Rules) }) -Depth 6), [Text.UTF8Encoding]::new($false))
+    $environment = @{ PATH = ($Fixture.Stub + ';' + $env:PATH); PLURI_BOT_TEST_GH_PLAN = $plan }
+    $process = Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', (Join-Path $Fixture.Root ('tools\' + $Tool))) + $Arguments) -InputLines @() -WorkingDirectory $Fixture.Root -Environment $environment
+    $calls = if (Test-Path -LiteralPath $log) { @([IO.File]::ReadAllLines($log) | ForEach-Object { @($_ | ConvertFrom-Json) -join ' ' }) } else { @() }
+    $text = (($process.StandardError + $process.StandardOutput) -split "`n" | ForEach-Object { $_.Trim().TrimStart('|').Trim() }) -join ' '
+
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text; Calls = $calls }
+}
+
+function New-PluriBotReleaseListingAnswer {
+    param([Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Releases)
+
+    # The stub's answer to `gh api --paginate --slurp` over the release listing: one page holding the releases, each {tag, draft, assets}.
+    # With an array as its input object, -AsArray wraps the page in the outer array of pages.
+    $page = @($Releases | ForEach-Object { [ordered]@{ tag_name = $_.tag; draft = $_.draft; assets = @($_.assets | ForEach-Object { [ordered]@{ name = $_ } }) } })
+
+    return ConvertTo-Json -InputObject $page -Depth 5 -Compress -AsArray
+}
+
 New-Item -ItemType Directory -Force $script:ScratchRoot | Out-Null
 $script:Library = $null
 $script:DlssFixturePath = Join-Path $PSScriptRoot 'fixtures\dlss5-mission'
@@ -880,6 +929,53 @@ try {
             Assert-PluriBotTrue ($result.ExitCode -ne 0 -and $result.Text.Contains($cases[$name][2])) "The build did not refuse $name for its reason: $($result.Text)"
             Assert-PluriBotTrue (-not (Test-Path -LiteralPath $output)) "The build refused $name but wrote its output folder."
         }
+    }
+
+    Invoke-PluriBotCase 'release draft step creates a draft only when the listing shows none, completes an incomplete draft and stops over an unknown or conflicting release' {
+        # Each run is the release workflow's draft step, first or rerun, with the stub answering the release listing in the state the row names.
+        $fixture = New-PluriBotReleaseToolsFixture -Name 'release-draft-step'
+        $tag = 'v7'
+        $other = Join-Path $fixture.Root 'other.cmd'
+        [IO.File]::WriteAllBytes($other, [Text.Encoding]::ASCII.GetBytes("another build`r`n"))
+        $names = @('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256')
+        $listing = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'
+        $listed = { param([object[]]$Releases) @{ match = $listing; stdout = (New-PluriBotReleaseListingAnswer -Releases $Releases) } }
+        $built = @{}
+        foreach ($name in $names) { $built[$name] = Join-Path $fixture.Build $name }
+        $succeed = @(@{ match = '^release (create|upload) ' }, @{ match = '^release download '; files = $built })
+        $run = { param([object[]]$Rules) Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'New-EngineDraft.ps1' -Arguments @('-Tag', $tag, '-BuildDirectory', $fixture.Build) -Rules $Rules }
+        $writes = { param($Result) @($Result.Calls | Where-Object { $_ -match '^release (create|upload) ' }) }
+        # A listing that cannot be read is no evidence that the tag has no release, so the step creates nothing.
+        $unknown = & $run (@(@{ match = $listing; exit = 1 }) + $succeed)
+        Assert-PluriBotTrue ($unknown.ExitCode -ne 0 -and $unknown.Text.Contains("so whether $tag already has a draft is unknown; nothing was created")) "The draft step did not stop over an unreadable listing: $($unknown.Text)"
+        Assert-PluriBotEqual ((& $writes $unknown) -join ' | ') '' 'The draft step wrote to GitHub after an unreadable listing.'
+        # No release with the tag: the first run creates the draft with the four files.
+        $first = & $run (@(& $listed @([pscustomobject]@{ tag = 'v6'; draft = $false; assets = $names })) + $succeed)
+        $created = @(& $writes $first)
+        Assert-PluriBotTrue ($first.ExitCode -eq 0 -and $first.Text.Contains("created the draft $tag")) "The draft step did not create the draft: $($first.Text)"
+        Assert-PluriBotTrue ($created.Count -eq 1 -and $created[0].StartsWith("release create $tag ", [StringComparison]::Ordinal) -and $created[0].Contains(' --draft --verify-tag ')) "The draft step did not create one draft: $($created -join ' | ')"
+        foreach ($name in $names) { Assert-PluriBotTrue ($created[0].Contains('\' + $name + ' ')) "The created draft does not hold $($name): $($created[0])" }
+        # A draft that holds the four built files is kept as it is.
+        $kept = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })) + $succeed)
+        Assert-PluriBotTrue ($kept.ExitCode -eq 0 -and $kept.Text.Contains("the draft $tag holds this build")) "The rerun did not keep the complete draft: $($kept.Text)"
+        Assert-PluriBotEqual ((& $writes $kept) -join ' | ') '' 'The rerun wrote to a complete draft.'
+        # A draft whose last upload failed gets that file, and only that file, before the comparison.
+        $completed = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names[0..2] })) + $succeed)
+        $uploads = @(& $writes $completed)
+        Assert-PluriBotTrue ($completed.ExitCode -eq 0 -and $completed.Text.Contains("uploaded Pluri-Bot.cmd.sha256 to the draft $tag") -and $completed.Text.Contains("the draft $tag holds this build")) "The rerun did not complete the draft: $($completed.Text)"
+        Assert-PluriBotTrue ($uploads.Count -eq 1 -and $uploads[0].StartsWith("release upload $tag ", [StringComparison]::Ordinal) -and $uploads[0].Contains('Pluri-Bot.cmd.sha256 --repo ') -and -not $uploads[0].Contains('--clobber')) "The rerun did not upload the missing checksum alone: $($uploads -join ' | ')"
+        # A draft holding another base stops with the advice to remove it.
+        $foreignFiles = @{}
+        foreach ($name in $names) { $foreignFiles[$name] = $built[$name] }
+        $foreignFiles['Pluri-Bot.cmd'] = $other
+        $foreign = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; files = $foreignFiles })
+        Assert-PluriBotTrue ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another Pluri-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another base: $($foreign.Text)"
+        # Two releases with the tag, or a published one, stop before anything is read or written.
+        $twice = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names }, [pscustomobject]@{ tag = $tag; draft = $true; assets = @() })) + $succeed)
+        Assert-PluriBotTrue ($twice.ExitCode -ne 0 -and $twice.Text.Contains("2 releases carry the tag $tag")) "The rerun did not stop over two drafts: $($twice.Text)"
+        $published = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $false; assets = $names })) + $succeed)
+        Assert-PluriBotTrue ($published.ExitCode -ne 0 -and $published.Text.Contains("Release $tag is already published.")) "The rerun did not stop over a published release: $($published.Text)"
+        foreach ($result in @($twice, $published)) { Assert-PluriBotEqual (@($result.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step touched a release it stopped over.' }
     }
 }
 finally {
