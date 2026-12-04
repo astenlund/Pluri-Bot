@@ -12,6 +12,13 @@ Pluri-Bot is the engine of a composable AI bootstrap: one self-contained `.cmd` 
 - `.github/workflows/release.yml` builds a pushed release tag's files and creates their draft release; `tools/Test-EngineRelease.ps1`, `tools/New-EngineDraft.ps1` and `tools/Publish-EngineRelease.ps1` are its checks, its draft and the author's publication, as the release procedure below sets out. The canonical copy's `--internal-live-check` reads and verifies the latest DLSS5-Bot release and writes nothing; DLSS5-Bot's release procedure runs it.
 - `.nightshift/` is the backlog for engine work and for work that spans the engine and a mission; the history indexes, including DLSS5-ADDER's, live here.
 
+## Inbox
+
+`.nightshift/inbox/` holds notes that this project and DLSS5-Bot send each other, so that the two projects stay in step until Nightshift offers an inbox of its own. Git ignores the folder, because the notes pass between the two clones on one machine and belong to neither project's history.
+
+- To send a note, write a short Markdown file to DLSS5-Bot's `.nightshift/inbox/` in its clone, which is normally the sibling folder `../DLSS5-Bot`, and create the folder if it is absent. Name the file `YYYY-MM-DD-<slug>.md` and never overwrite an existing file. Say that Pluri-Bot sent it, what happened or changed, and what DLSS5-Bot may need to do. Report facts, and leave the decision to the user in DLSS5-Bot.
+- When you run `/nightshift:ready` in this project, also read every note in this project's `.nightshift/inbox/`, and after the Nightshift report present each note with its file name and a short summary. A note is not approved work, so act on it only when the user says so. Delete a note once the user dismisses it, or once you have completed and checked the follow-up that the user asked for.
+
 ## Working rules
 
 - Every source file is UTF-8 without a byte-order mark, ASCII unless a file says otherwise, with uniform CRLF line endings and one terminal newline; `.gitattributes` stores every file byte for byte. The engine's identity check refuses any other form of a package.
