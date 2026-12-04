@@ -59,12 +59,6 @@ The launcher (`engine/payload.ps1`) records the running engine from the payload 
 
 **Requires:** none.
 
-### A rerun of the engine release workflow can create a second draft, or stop at a draft whose upload failed
-
-`tools/New-EngineDraft.ps1` treats any failure of its `gh release view` lookup as a sign that no release exists, and `gh release create --draft` keeps a draft whose asset upload failed, so a rerun of the release workflow after a transient failure can create a second draft or stop at an incomplete one. DLSS5-Bot's `tools/New-DraftRelease.ps1` has the same shape, and DLSS5-Bot's bug entry "A rerun of the release workflow can create a second draft, or stop at a draft whose upload failed" in [its backlog](https://github.com/astenlund/DLSS5-Bot/blob/main/.nightshift/BUGS.md#a-rerun-of-the-release-workflow-can-create-a-second-draft-or-stop-at-a-draft-whose-upload-failed) describes the defect and a fix that covers both scripts. This entry makes the defect visible from Pluri-Bot's backlog, so an engine release does not meet it unannounced. Found by the documentation review of the publication gate's adjudication rounds (2026-12-03); tracked by the review of deferred findings on 2026-12-04.
-
-**Requires:** none.
-
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove the now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`). The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
