@@ -42,11 +42,11 @@ foreach ($pair in @(@('engine.cmd', 'engine_sha256'), @('Pluri-Bot.cmd', 'base_s
     }
 }
 if (-not $Offline) {
-    $text = (& gh api --paginate --slurp 'repos/astenlund/Pluri-Bot/releases?per_page=100' 2>$null | Out-String)
-    if ($LASTEXITCODE -ne 0) { $refusals.Add("Pluri-Bot's release listing could not be read.") }
+    . (Join-Path $PSScriptRoot 'Release-Listing.ps1')
+    $listing = Read-PluriBotReleaseListing
+    if ($null -eq $listing) { $refusals.Add("Pluri-Bot's release listing could not be read.") }
     else {
-        $published = @(foreach ($page in ($text | ConvertFrom-Json -DateKind String -NoEnumerate)) { foreach ($release in $page) { if (-not $release.draft) { $release.tag_name } } })
-        $versions = @($published | ForEach-Object { $m = [regex]::Match([string]$_, '\Av([1-9][0-9]{0,8})\z'); if ($m.Success) { [int]$m.Groups[1].Value } })
+        $versions = @($listing | Where-Object { -not $_.draft } | ForEach-Object { $m = [regex]::Match($_.tag, '\Av([1-9][0-9]{0,8})\z'); if ($m.Success) { [int]$m.Groups[1].Value } })
         if (@($versions | Where-Object { $_ -ge $version }).Count -gt 0) { $refusals.Add("Engine version $version is not higher than every published engine release.") }
     }
 }
