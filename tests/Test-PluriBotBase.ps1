@@ -428,7 +428,6 @@ function Invoke-PluriBotIsolatedLaunch {
     # The dead proxy makes the background update check fail fast offline instead of querying or staging the published release.
     $variables = @{
         PLURI_BOT_AGENT_HOST = $Fixture.Stub
-        DLSS5_AGENT = $Fixture.Stub
         PLURI_BOT_CLAUDE_MODEL = 'opus'
         LOCALAPPDATA = $Fixture.LocalAppData
         HTTPS_PROXY = 'http://127.0.0.1:9'
