@@ -42,16 +42,16 @@ if (Test-Path -LiteralPath $publication) { try { $earlier = [IO.File]::ReadAllTe
 $earlierPassed = $earlier -is [hashtable] -and $earlier['readback'] -ceq 'pass' -and $earlier['engine_sha256'] -ceq $record.engine_sha256 -and $earlier['base_sha256'] -ceq $record.base_sha256
 $download = Join-Path $folder ('.readback-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $download
-$outcome = [ordered]@{ tag = $Tag; readback = 'fail'; engine_sha256 = $null; base_sha256 = $null }
-# Set when this attempt leaves publication.json as it was: a local readback file it refuses, or a failed download after a passing readback.
-$keepEarlier = $false
+# The download counts as unanswered until gh returns success, so a download that ends with a terminating error, as gh's does in a session
+# that sets $PSNativeCommandUseErrorActionPreference or when the author stops it, keeps a passing readback as a failed exit code does.
+$outcome = [ordered]@{ tag = $Tag; readback = 'unanswered'; engine_sha256 = $null; base_sha256 = $null }
+# Set when this attempt leaves publication.json as it was: a failed download after a passing readback, or a local readback file it refuses.
+$keepEarlier = $earlierPassed
 try {
     & gh release download $Tag --repo $repository --dir $download @patterns
-    if ($LASTEXITCODE -ne 0) {
-        $outcome.readback = 'unanswered'
-        $keepEarlier = $earlierPassed
-    }
-    else {
+    if ($LASTEXITCODE -eq 0) {
+        $outcome.readback = 'fail'
+        $keepEarlier = $false
         $passed = $true
         foreach ($pair in @(@('engine.cmd', 'engine_sha256'), @('Pluri-Bot.cmd', 'base_sha256'))) {
             $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $download $pair[0]))))

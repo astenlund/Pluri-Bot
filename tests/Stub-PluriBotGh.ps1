@@ -1,10 +1,12 @@
 # Stands in for gh in the release tool cases, which copy it as gh.ps1 into a folder they put first on the child's PATH, so a release tool's
 # `& gh` runs it in the tool's own process. A copy of DLSS5-Bot's tests/Stub-DLSS5Gh.ps1 that reads PLURI_BOT_TEST_GH_PLAN instead of
-# DLSS5_TEST_GH_PLAN. The variable names a JSON plan: {log, rules: [{match, times?, exit?, stdout?, files?}]}. Each call appends its
+# DLSS5_TEST_GH_PLAN and adds the throw rule. The variable names a JSON plan: {log, rules: [{match, times?, exit?, stdout?, files?, throw?}]}. Each call appends its
 # arguments as one JSON array line to the log, then takes the first rule whose match (a regex over the arguments joined with single spaces)
 # matches and whose times, when given, are not used up. The rule's stdout goes to the pipeline, as gh's output would, and its exit code
 # becomes the call's. A rule with files answers `release download`: it writes each named file whose name a --pattern argument names into
-# the --dir argument, from the path the plan gives. A call that no rule answers fails with exit 99.
+# the --dir argument, from the path the plan gives. A rule with throw ends the call with a terminating error carrying that message, as gh
+# does in a session that sets $PSNativeCommandUseErrorActionPreference or when the author stops it. A call that no rule answers fails with
+# exit 99.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -31,6 +33,7 @@ for ($index = 0; $index -lt $rules.Count; $index++) {
             if ($name -cin $patterns) { [IO.File]::Copy($rule['files'][$name], (Join-Path $directory $name), $true) }
         }
     }
+    if ($rule.ContainsKey('throw')) { throw [string]$rule['throw'] }
     if ($rule.ContainsKey('stdout')) { [string]$rule['stdout'] }
     exit $(if ($rule.ContainsKey('exit')) { [int]$rule['exit'] } else { 0 })
 }

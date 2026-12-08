@@ -1126,6 +1126,13 @@ try {
         Assert-PluriBotTrue ($failedAgain.ExitCode -ne 0 -and $failedAgain.Text.Contains('kept the passing readback')) "A failed download after a passing readback did not say it kept it: $($failedAgain.Text)"
         Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A failed download replaced the passing readback.'
         Assert-PluriBotEqual (& $readbackOf $records) $all 'A failed download changed the verified files.'
+        # A download that ends with a terminating error, as gh's does in a session that sets $PSNativeCommandUseErrorActionPreference or when
+        # the author stops it, keeps the passing readback too.
+        $stopped = & $run $records @($record, (& $view $false), @{ match = "^release download $tag "; throw = 'The download was stopped.' })
+        Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains('The download was stopped.')) "A download that ended with an error did not stop the readback for that error: $($stopped.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A download that ended with an error replaced the passing readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) $all 'A download that ended with an error changed the verified files.'
+        Assert-PluriBotEqual (& $scratchOf $records) 0 'A download that ended with an error left its scratch folder behind.'
         [IO.File]::WriteAllBytes((Join-Path (& $folderOf $records) 'readback\engine.cmd'), [Text.Encoding]::ASCII.GetBytes("edited`r`n"))
         $conflict = & $run $records @($record, (& $view $false), (& $readbackFiles $built))
         Assert-PluriBotTrue ($conflict.ExitCode -ne 0 -and $conflict.Text.Contains('holds other bytes')) "The readback did not refuse a local file with other bytes: $($conflict.Text)"
