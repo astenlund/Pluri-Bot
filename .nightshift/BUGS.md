@@ -53,12 +53,6 @@ The launcher (`engine/payload.ps1`) records the running engine from the payload 
 
 **Requires:** none.
 
-### A readback retry of an engine release refuses after a failed download
-
-`tools/Publish-EngineRelease.ps1` refuses as soon as the release's `readback` folder exists, before it checks whether the release is already published, and it creates that folder before it downloads the assets. After a transient download failure, or an interruption after the download, a retry therefore stops with "move it aside to read back again", although the Publish step of the release procedure in `AGENTS.md` says that a retry reads back a release that an earlier attempt published. The script also records a failed download as `readback: fail`, the same value that a hash mismatch writes. The author recovers by moving the folder aside. The fix downloads into a scratch folder and moves only verified files into `readback`, as DLSS5-Bot's `tools/Publish-Release.ps1` does, and records a failed download apart from a hash mismatch. Found by the code and documentation reviews of the Tooling and workflows phase of step 2; tracked by the adjudication of 2026-12-03.
-
-**Requires:** none.
-
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove the now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`). The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.

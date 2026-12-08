@@ -14,12 +14,6 @@ Capture shorthand: name the refactor, describe the current smell in a sentence o
 
 **After adding a new entry, run `/nightshift:ready`** from the repo root to confirm it parses as a quick-wins work item against the real grammar in `skills/ready/ready.js`. Quick wins carry neither a `**Requires:**` nor an `**External:**` line, and ready reports one written on a quick win as a notice; the other failure mode to catch is an entry that doesn't parse as a `- ` bullet or `###` heading (ready reports it as a prose-only-section notice) while you can still fix it in the same session.
 
-## Release tooling
-
-### Cover the engine release tools with suite cases
-
-`tools/Test-EngineRelease.ps1`, `tools/New-EngineDraft.ps1` and `tools/Publish-EngineRelease.ps1` are the only gate of an engine release. The case 'release draft step creates a draft only when the listing shows none, completes an incomplete draft and stops over an unknown or conflicting release' in `tests/Test-PluriBotBase.ps1` runs `New-EngineDraft.ps1` against a stub `gh`, but no case runs the other two, although the header comment of `Test-EngineRelease.ps1` says that `-RecordPath` exists "as the suite passes a fixture". No case covers the refusal of a release record that names other hashes than the build, or of an engine version that is not higher than every published one, so a regression in either refusal would first show in the release workflow. Add cases that run `Test-EngineRelease.ps1` on fixture records and builds, with `-Offline` where the release listing is not under test and the stub `gh` (`tests/Stub-PluriBotGh.ps1`, run through `Invoke-PluriBotReleaseTool`) where it is, and correct the header comment if no case ends up passing a fixture. Found by the code review of the Tooling and workflows phase of step 2; tracked by the adjudication of 2026-12-03.
-
 ## Legacy archive
 
 ### Decide where the legacy development archive lives
