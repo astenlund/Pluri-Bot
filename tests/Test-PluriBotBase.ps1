@@ -565,14 +565,16 @@ function Invoke-PluriBotReleaseTool {
     param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][string]$Tool, [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments, [Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Rules)
 
     # Runs the fixture's copy of a tool against a plan of the stub's answers and returns its exit code, its output with the lines of the
-    # error view joined back without its gutter, and the gh calls it made, each as its arguments joined with single spaces.
+    # error view joined back without its color codes and gutter, and the gh calls it made, each as its arguments joined with single spaces.
+    # The error view is colored when the tool runs under the off-screen runner, and a color code before the gutter would keep it.
     $plan = Join-Path $Fixture.Root ('plan-' + [Guid]::NewGuid().ToString('N') + '.json')
     $log = $plan + '.log'
     [IO.File]::WriteAllText($plan, (ConvertTo-Json -InputObject ([ordered]@{ log = $log; rules = @($Rules) }) -Depth 6), [Text.UTF8Encoding]::new($false))
     $environment = @{ PATH = ($Fixture.Stub + ';' + $env:PATH); PLURI_BOT_TEST_GH_PLAN = $plan }
     $process = Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments (@('-NoProfile', '-File', (Join-Path $Fixture.Root ('tools\' + $Tool))) + $Arguments) -InputLines @() -WorkingDirectory $Fixture.Root -Environment $environment
     $calls = if (Test-Path -LiteralPath $log) { @([IO.File]::ReadAllLines($log) | ForEach-Object { @($_ | ConvertFrom-Json) -join ' ' }) } else { @() }
-    $text = (($process.StandardError + $process.StandardOutput) -split "`n" | ForEach-Object { $_.Trim().TrimStart('|').Trim() }) -join ' '
+    $plain = ($process.StandardError + $process.StandardOutput) -replace ('[' + [char]27 + '][[][0-9;]*m'), ''
+    $text = ($plain -split "`n" | ForEach-Object { $_.Trim().TrimStart('|').Trim() }) -join ' '
 
     return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text; Calls = $calls }
 }
