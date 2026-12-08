@@ -561,6 +561,37 @@ function New-PluriBotReleaseToolsFixture {
     return [pscustomobject]@{ Root = $root; Stub = $stub; Build = $build }
 }
 
+function New-PluriBotReleaseRecordText {
+    param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][string]$Tag, [hashtable]$Change = @{})
+
+    # The release record of $Tag that the author commits before tagging, as records/releases/README.md describes it, naming the hashes of
+    # the fixture's engine file and base, with each field of $Change put in place of its value.
+    $hash = { param($Name) [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $Fixture.Build $Name)))) }
+    $record = [ordered]@{ schema = 1; tag = $Tag; engine_version = [int]$Tag.Substring(1); engine_sha256 = (& $hash 'engine.cmd'); base_sha256 = (& $hash 'Pluri-Bot.cmd'); commit = $null; outcomes = [ordered]@{}; superseded = $null }
+    foreach ($key in $Change.Keys) { $record[$key] = $Change[$key] }
+
+    return ConvertTo-Json -InputObject $record -Depth 3
+}
+
+function Write-PluriBotReleaseBuildRecord {
+    param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][string]$Tag, [hashtable]$Change = @{})
+
+    # Writes a build\build-record.json holding the fields of the one tools/Build-Release.ps1 leaves for a release-candidate build of $Tag
+    # at the fixture's HEAD that Test-EngineRelease.ps1 reads, with each field of $Change put in place of its value. On its first call it makes the fixture a repository with one commit, of an
+    # empty tree and written without running hooks, because Test-EngineRelease.ps1 compares the build's commit with HEAD of the folder
+    # above its tools.
+    if (-not (Test-Path -LiteralPath (Join-Path $Fixture.Root '.git'))) {
+        $null = & git -C $Fixture.Root init -q
+        $tree = (& git -C $Fixture.Root write-tree | Out-String).Trim()
+        $commit = (& git -C $Fixture.Root -c user.name=fixture -c user.email=fixture@example.invalid commit-tree $tree -m fixture | Out-String).Trim()
+        $null = & git -C $Fixture.Root update-ref HEAD $commit
+    }
+    $head = (& git -C $Fixture.Root rev-parse HEAD | Out-String).Trim()
+    $build = [ordered]@{ engine_version = [int]$Tag.Substring(1); base_kind = 'release'; release_candidate = $head; commit = $head; source_clean = $true }
+    foreach ($key in $Change.Keys) { $build[$key] = $Change[$key] }
+    [IO.File]::WriteAllText((Join-Path $Fixture.Build 'build-record.json'), (ConvertTo-Json -InputObject $build) + "`r`n", [Text.UTF8Encoding]::new($false))
+}
+
 function Invoke-PluriBotReleaseTool {
     param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][string]$Tool, [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments, [Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Rules)
 
@@ -977,6 +1008,136 @@ try {
         $published = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $false; assets = $names })) + $succeed)
         Assert-PluriBotTrue ($published.ExitCode -ne 0 -and $published.Text.Contains("Release $tag is already published.")) "The rerun did not stop over a published release: $($published.Text)"
         foreach ($result in @($twice, $published)) { Assert-PluriBotEqual (@($result.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step touched a release it stopped over.' }
+    }
+
+    Invoke-PluriBotCase 'release checks pass the recorded build and refuse each mismatch with the record, the build, the files or the published versions for its own reason' {
+        # Each run is the release workflow's check step, or with -Assets Publish-EngineRelease.ps1's check of a draft's files, over the record,
+        # build and listing the row names.
+        $fixture = New-PluriBotReleaseToolsFixture -Name 'release-checks'
+        $tag = 'v7'
+        $other = 'a' * 64
+        $recordPath = Join-Path $fixture.Root 'record.json'
+        $listing = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'
+        $listed = { param([object[]]$Releases) @{ match = $listing; stdout = (New-PluriBotReleaseListingAnswer -Releases $Releases) } }
+        $published = { param([string]$Tag, [bool]$Draft) [pscustomobject]@{ tag = $Tag; draft = $Draft; assets = @('engine.cmd', 'Pluri-Bot.cmd') } }
+        $check = {
+            param([hashtable]$Record = @{}, [hashtable]$Build = @{}, [string]$BuildDirectory = $fixture.Build, [string[]]$Extra = @('-Offline'), [object[]]$Rules = @())
+            [IO.File]::WriteAllText($recordPath, (New-PluriBotReleaseRecordText -Fixture $fixture -Tag $tag -Change $Record), [Text.UTF8Encoding]::new($false))
+            Write-PluriBotReleaseBuildRecord -Fixture $fixture -Tag $tag -Change $Build
+            Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Test-EngineRelease.ps1' -Arguments (@('-Tag', $tag, '-BuildDirectory', $BuildDirectory, '-RecordPath', $recordPath) + $Extra) -Rules $Rules
+        }
+        $passes = { param($Result, [string]$Row) Assert-PluriBotTrue ($Result.ExitCode -eq 0 -and $Result.Text.Contains("ENGINE RELEASE CHECKS PASSED for $tag") -and -not $Result.Text.Contains('REFUSED')) "The release checks did not pass $($Row): $($Result.Text)" }
+        $refuses = { param($Result, [string]$Reason, [string]$Row) Assert-PluriBotTrue ($Result.ExitCode -eq 1 -and $Result.Text.Contains('REFUSED ' + $Reason) -and -not $Result.Text.Contains('PASSED')) "The release checks did not refuse $Row for its reason: $($Result.Text)" }
+        # A copy of the build's files without the build record and the named files, as Publish-EngineRelease.ps1 downloads a draft's files.
+        $draft = {
+            param([string]$Name, [string[]]$Omit = @())
+            $folder = Join-Path $fixture.Root $Name
+            $null = New-Item -ItemType Directory -Force $folder
+            foreach ($file in @('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256')) { if ($file -cnotin $Omit) { Copy-Item -LiteralPath (Join-Path $fixture.Build $file) -Destination $folder } }
+            $folder
+        }
+
+        & $passes (& $check) 'the recorded build'
+        # The record names another engine file or base than the build, or does not name the tag's release.
+        & $refuses (& $check -Record @{ engine_sha256 = $other }) 'The built engine.cmd ' 'a record naming another engine file'
+        & $refuses (& $check -Record @{ base_sha256 = $other }) 'The built Pluri-Bot.cmd ' 'a record naming another base'
+        & $refuses (& $check -Record @{ engine_sha256 = 'HEAD' }) "The release record's engine_sha256 is not a SHA-256." 'a record without an engine hash'
+        foreach ($change in @(@{ tag = 'v8' }, @{ engine_version = 8 }, @{ schema = 2 })) {
+            & $refuses (& $check -Record $change) "The release record does not name schema 1, the tag $tag and engine version 7." "a record with $(@($change.Keys)[0]) $(@($change.Values)[0])"
+        }
+        # The build is not the release kind from a clean tree at the tagged commit, or its engine declares another version.
+        foreach ($change in @(@{ base_kind = 'dev'; release_candidate = $null }, @{ release_candidate = ('b' * 40) }, @{ source_clean = $false })) {
+            & $refuses (& $check -Build $change) 'The build is not the release kind from a clean tree at the tagged commit.' "a build with $(@($change.Keys) -join ', ') changed"
+        }
+        & $refuses (& $check -Build @{ engine_version = 8 }) "The engine file declares version 8, not the version its tag $tag names." 'a build of engine version 8'
+        # A draft's files: complete, missing a file, missing a checksum file, or with a checksum file that names another hash.
+        & $passes (& $check -BuildDirectory (& $draft 'draft-complete') -Extra @('-Offline', '-Assets')) 'a complete draft'
+        & $refuses (& $check -BuildDirectory (& $draft 'draft-no-base' -Omit 'Pluri-Bot.cmd') -Extra @('-Offline', '-Assets')) 'The Pluri-Bot.cmd file is missing.' 'a draft without its base'
+        & $refuses (& $check -BuildDirectory (& $draft 'draft-no-checksum' -Omit 'engine.cmd.sha256') -Extra @('-Offline', '-Assets')) 'The draft holds no engine.cmd.sha256.' 'a draft without a checksum file'
+        $wrongChecksum = & $draft 'draft-wrong-checksum'
+        [IO.File]::WriteAllText((Join-Path $wrongChecksum 'engine.cmd.sha256'), $other + "  engine.cmd`r`n", [Text.ASCIIEncoding]::new())
+        & $refuses (& $check -BuildDirectory $wrongChecksum -Extra @('-Offline', '-Assets')) "The draft's engine.cmd.sha256 names $other" 'a draft whose checksum file names another hash'
+        # The published versions: drafts do not count, a published release at or above the tag's version refuses, and so does a listing that cannot be read.
+        & $passes (& $check -Extra @() -Rules @(& $listed @((& $published 'v6' $false), (& $published $tag $true), (& $published 'v9' $true)))) 'a version above every published release'
+        foreach ($version in @('v7', 'v8')) {
+            & $refuses (& $check -Extra @() -Rules @(& $listed @((& $published 'v6' $false), (& $published $version $false)))) "Engine version 7 is not higher than every published engine release." "a published $version"
+        }
+        & $refuses (& $check -Extra @() -Rules @(@{ match = $listing; exit = 1 })) "Pluri-Bot's release listing could not be read." 'an unreadable listing'
+    }
+
+    Invoke-PluriBotCase 'publication publishes only a draft that passes the release checks and reads back through a scratch folder, keeping a passing readback over a failed retry' {
+        # Each run is the author's publication step, first or retry, with the stub answering the record at the tag, whether the release is a
+        # draft, the listing the release checks read and the release's files.
+        $fixture = New-PluriBotReleaseToolsFixture -Name 'release-publication'
+        $tag = 'v7'
+        $names = @('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256')
+        $built = @{}
+        foreach ($name in $names) { $built[$name] = Join-Path $fixture.Build $name }
+        $other = Join-Path $fixture.Root 'other.cmd'
+        [IO.File]::WriteAllBytes($other, [Text.Encoding]::ASCII.GetBytes("another build`r`n"))
+        $foreign = $built.Clone()
+        $foreign['Pluri-Bot.cmd'] = $other
+        $record = @{ match = "^api repos/astenlund/Pluri-Bot/contents/records/releases/$tag[.]json"; stdout = (New-PluriBotReleaseRecordText -Fixture $fixture -Tag $tag) }
+        $view = { param([bool]$Draft) @{ match = "^release view $tag "; stdout = (ConvertTo-Json -InputObject @{ isDraft = $Draft } -Compress) } }
+        $listing = @{ match = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'; stdout = (New-PluriBotReleaseListingAnswer -Releases @([pscustomobject]@{ tag = 'v6'; draft = $false; assets = $names }, [pscustomobject]@{ tag = $tag; draft = $true; assets = $names })) }
+        $draftFiles = { param([hashtable]$Files) @{ match = "^release download $tag .*pluri-bot-publish-"; files = $Files } }
+        $readbackFiles = { param([hashtable]$Files) @{ match = "^release download $tag "; files = $Files } }
+        $readbackFails = @{ match = "^release download $tag "; exit = 1 }
+        $edit = @{ match = "^release edit $tag " }
+        $run = { param([string]$Records, [object[]]$Rules) Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Publish-EngineRelease.ps1' -Arguments @('-Tag', $tag, '-RecordsRoot', $Records) -Rules $Rules }
+        $folderOf = { param([string]$Records) Join-Path $Records "pluri-bot-$tag" }
+        $outcomeOf = { param([string]$Records) $path = Join-Path (& $folderOf $Records) 'publication.json'; if (Test-Path -LiteralPath $path) { ([IO.File]::ReadAllText($path) | ConvertFrom-Json).readback } else { 'none' } }
+        $readbackOf = { param([string]$Records) $path = Join-Path (& $folderOf $Records) 'readback'; if (Test-Path -LiteralPath $path) { @(Get-ChildItem -LiteralPath $path -Force -Name | Sort-Object) -join ' ' } else { '' } }
+        $scratchOf = { param([string]$Records) @(Get-ChildItem -LiteralPath (& $folderOf $Records) -Force -Filter '.readback-*' -ErrorAction SilentlyContinue).Count }
+        $edits = { param($Result) @($Result.Calls | Where-Object { $_.StartsWith("release edit $tag ", [StringComparison]::Ordinal) }) }
+        $all = ($names | Sort-Object) -join ' '
+
+        # A draft whose files pass the release checks is published once and read back through a scratch folder beside the readback.
+        $records = Join-Path $fixture.Root 'records-draft'
+        $first = & $run $records @($record, (& $view $true), $listing, (& $draftFiles $built), $edit, (& $readbackFiles $built))
+        $published = @(& $edits $first)
+        $readbackCall = @($first.Calls | Where-Object { $_ -match "^release download $tag " })[-1]
+        Assert-PluriBotTrue ($first.ExitCode -eq 0 -and $first.Text.Contains('readback pass')) "The publication did not publish and read back a passing draft: $($first.Text)"
+        Assert-PluriBotTrue ($published.Count -eq 1 -and $published[0].Contains(' --draft=false --latest')) "The publication did not publish the draft once: $($published -join ' | ')"
+        Assert-PluriBotTrue ($readbackCall.Contains("\pluri-bot-$tag\.readback-")) "The readback did not download into a scratch folder: $readbackCall"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'The publication did not record a passing readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) $all 'The readback folder does not hold the four verified files.'
+        Assert-PluriBotEqual (& $scratchOf $records) 0 'The publication left its scratch folder behind.'
+        # A draft whose files the release checks refuse is never published.
+        $records = Join-Path $fixture.Root 'records-refused'
+        $refused = & $run $records @($record, (& $view $true), $listing, (& $draftFiles $foreign), $edit, (& $readbackFiles $built))
+        Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains("The release checks refused the draft $tag.")) "The publication did not stop over a draft the checks refuse: $($refused.Text)"
+        Assert-PluriBotEqual ((& $edits $refused) -join ' | ') '' 'The publication published a draft the checks refused.'
+        Assert-PluriBotEqual (& $outcomeOf $records) 'none' 'The publication recorded a readback of a draft it did not publish.'
+        # A published release whose readback download fails records that GitHub did not answer, and a retry reads it back without publishing again.
+        $records = Join-Path $fixture.Root 'records-retry'
+        $unanswered = & $run $records @($record, (& $view $false), $readbackFails)
+        Assert-PluriBotTrue ($unanswered.ExitCode -ne 0 -and $unanswered.Text.Contains("The assets of $tag could not be downloaded")) "The publication did not stop over a failed download: $($unanswered.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'unanswered' 'A failed download was not recorded apart from a failed readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) '' 'A failed download left files in the readback folder.'
+        Assert-PluriBotEqual (& $scratchOf $records) 0 'A failed download left its scratch folder behind.'
+        $retry = & $run $records @($record, (& $view $false), (& $readbackFiles $built))
+        Assert-PluriBotTrue ($retry.ExitCode -eq 0 -and $retry.Text.Contains('readback pass')) "The retry did not read back the published release: $($retry.Text)"
+        Assert-PluriBotEqual ((& $edits $retry) -join ' | ') '' 'The retry published the release again.'
+        Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'The retry did not record its passing readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) $all 'The retry did not keep the four verified files.'
+        # A later failed download keeps the passing readback, and a readback folder holding other bytes is refused without a new outcome.
+        $failedAgain = & $run $records @($record, (& $view $false), $readbackFails)
+        Assert-PluriBotTrue ($failedAgain.ExitCode -ne 0 -and $failedAgain.Text.Contains('kept the passing readback')) "A failed download after a passing readback did not say it kept it: $($failedAgain.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A failed download replaced the passing readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) $all 'A failed download changed the verified files.'
+        [IO.File]::WriteAllBytes((Join-Path (& $folderOf $records) 'readback\engine.cmd'), [Text.Encoding]::ASCII.GetBytes("edited`r`n"))
+        $conflict = & $run $records @($record, (& $view $false), (& $readbackFiles $built))
+        Assert-PluriBotTrue ($conflict.ExitCode -ne 0 -and $conflict.Text.Contains('holds other bytes')) "The readback did not refuse a local file with other bytes: $($conflict.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A refused local readback changed the recorded outcome.'
+        Assert-PluriBotEqual (& $scratchOf $records) 0 'A refused local readback left its scratch folder behind.'
+        # A published file that differs from the record is a failed readback, and nothing reaches the readback folder.
+        $records = Join-Path $fixture.Root 'records-mismatch'
+        $mismatch = & $run $records @($record, (& $view $false), (& $readbackFiles $foreign))
+        Assert-PluriBotTrue ($mismatch.ExitCode -ne 0 -and $mismatch.Text.Contains("The readback of $tag failed")) "The readback did not fail over a published file that differs: $($mismatch.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'fail' 'A published file that differs was not recorded as a failed readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) '' 'A failed readback moved files into the readback folder.'
+        Assert-PluriBotEqual (& $scratchOf $records) 0 'A failed readback left its scratch folder behind.'
     }
 }
 finally {
