@@ -205,9 +205,9 @@ function Restore-PluriBotConsoleDelegation {
 
 # Only one runner may own the delegation record. A record found while holding this mutex can only come from a run
 # that was killed or whose restoration failed, so restoring it is safe; a live run makes this runner refuse to start.
-# The mutex keeps its name from before the rename, so this runner and one on an older branch, which keeps its record in the legacy
-# folder, still exclude each other while either changes the console host setting.
-$runnerMutex = [Threading.Mutex]::new($false, 'Local\DLSS5-ADDER-SUITE-RUNNER')
+# The suite runner of every repository built on this engine takes the mutex of this name, so a suite run in one of them excludes a run
+# in any other while it changes the console host setting.
+$runnerMutex = [Threading.Mutex]::new($false, 'Local\PLURI-BOT-SUITE-RUNNER')
 try { $owned = $runnerMutex.WaitOne(0) }
 catch [Threading.AbandonedMutexException] { $owned = $true }
 if (-not $owned) { throw 'Another suite run is live; wait for it to finish. Never start a second runner.' }
