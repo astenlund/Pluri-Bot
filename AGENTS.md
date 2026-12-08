@@ -32,8 +32,6 @@ Pluri-Bot is the engine of a composable AI bootstrap: one self-contained `.cmd` 
 
 ## Release procedure
 
-Run this procedure only on a machine that has completed DLSS5-Bot's switchover or has never held legacy runtime state in `%LOCALAPPDATA%\DLSS5-ADDER`. The switchover, `tools/Invoke-Switchover.ps1` in DLSS5-Bot, moves that state into `%LOCALAPPDATA%\Pluri-Bot`. This repository's release tools and suite also write into that folder. If the folder holds files or folders before the switchover, the switchover can disable the machine's legacy copies before it refuses to move the runtime state, so that the machine is left with no working copy.
-
 An engine release publishes the engine file, the hello-world base and their SHA-256 files under the tag `v<engine>`. Publishing is author-only, needs the author's GitHub access, and each outward step (the tag push, the publication) needs the user's go-ahead. DLSS5-Bot tests every engine inside a DLSS package before this repository tags it, so a Pluri-Bot tag always marks an engine that was tested there.
 
 1. Candidate: make the engine change in `engine/`, with a new engine version in both declarations, `rem PLURI_BOT_ENGINE_VERSION=<n>` and `$script:PluriBotEngineVersion`, and set the engine's release notes, `$script:PluriBotReleaseNotes` in `engine/payload.ps1`, to this release's own notes, since notes left from an earlier release would be shown again by the next release that changes the engine. A release that changes no engine bytes is no engine release.
