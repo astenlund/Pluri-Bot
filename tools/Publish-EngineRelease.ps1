@@ -47,9 +47,11 @@ $null = New-Item -ItemType Directory -Path $download
 $outcome = [ordered]@{ tag = $Tag; readback = 'unanswered'; engine_sha256 = $null; base_sha256 = $null }
 # Set when this attempt leaves publication.json as it was: a failed download after a passing readback, or a local readback file it refuses.
 $keepEarlier = $earlierPassed
+# The error a download ended with, which the unanswered message names; stopping the script with Ctrl+C is not caught and ends it at once.
+$downloadError = $null
 try {
-    & gh release download $Tag --repo $repository --dir $download @patterns
-    if ($LASTEXITCODE -eq 0) {
+    try { & gh release download $Tag --repo $repository --dir $download @patterns } catch { $downloadError = $_.Exception.Message }
+    if ($null -eq $downloadError -and $LASTEXITCODE -eq 0) {
         $outcome.readback = 'fail'
         $keepEarlier = $false
         $passed = $true
@@ -81,8 +83,9 @@ finally {
     finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue }
 }
 if ($outcome.readback -ceq 'unanswered') {
-    if ($earlierPassed) { throw "The assets of $Tag could not be downloaded; kept the passing readback recorded earlier. Retry once GitHub answers." }
-    throw "The assets of $Tag could not be downloaded; retry once GitHub answers."
+    $cause = if ($null -ne $downloadError) { " The download ended with: $downloadError" } else { '' }
+    if ($earlierPassed) { throw "The assets of $Tag could not be downloaded; kept the passing readback recorded earlier. Retry once GitHub answers.$cause" }
+    throw "The assets of $Tag could not be downloaded; retry once GitHub answers.$cause"
 }
 "readback $($outcome.readback): engine $($outcome.engine_sha256), base $($outcome.base_sha256)"
 if ($outcome.readback -cne 'pass') { throw "The readback of $Tag failed: the release stays published, and a later release supersedes it if it is bad." }

@@ -1129,7 +1129,7 @@ try {
         # A download that ends with a terminating error, as gh's does in a session that sets $PSNativeCommandUseErrorActionPreference or when
         # the author stops it, keeps the passing readback too.
         $stopped = & $run $records @($record, (& $view $false), @{ match = "^release download $tag "; throw = 'The download was stopped.' })
-        Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains('The download was stopped.')) "A download that ended with an error did not stop the readback for that error: $($stopped.Text)"
+        Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains('The download was stopped.') -and $stopped.Text.Contains('kept the passing readback')) "A download that ended with an error did not name the error and the kept readback: $($stopped.Text)"
         Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A download that ended with an error replaced the passing readback.'
         Assert-PluriBotEqual (& $readbackOf $records) $all 'A download that ended with an error changed the verified files.'
         Assert-PluriBotEqual (& $scratchOf $records) 0 'A download that ended with an error left its scratch folder behind.'
