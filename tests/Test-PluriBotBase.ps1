@@ -929,7 +929,9 @@ try {
         # apart from an edited copy; the local-engine variant has no published mission recorded by an adoption either.
         $release = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 1 -Unmarked) -Strict
         $stockBytes = New-PluriBotDlssPackageBytes -MissionVersion 1
-        $localText = [Text.Encoding]::UTF8.GetString($stockBytes).Replace('rem PLURI_BOT_' + 'BUILD=dev' + [char]13, 'rem PLURI_BOT_' + 'BUILD=local' + [char]13)
+        # The local mark goes directly after the version declaration, whatever mark, if any, the base's build kind gave the package.
+        $declaration = 'rem PLURI_BOT_' + 'ENGINE_VERSION=' + $script:CandidateVersion + [char]13 + [char]10
+        $localText = [Text.Encoding]::UTF8.GetString((ConvertTo-PluriBotUnmarkedBytes $stockBytes)).Replace($declaration, $declaration + 'rem PLURI_BOT_' + 'BUILD=local' + [char]13 + [char]10)
         $copies = [ordered]@{
             stock = Get-PluriBotBootstrapIdentity -Bytes $stockBytes -Strict
             local = Get-PluriBotBootstrapIdentity -Bytes ([Text.UTF8Encoding]::new($false).GetBytes($localText)) -Strict
