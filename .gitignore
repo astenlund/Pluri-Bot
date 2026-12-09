@@ -15,3 +15,5 @@
 /INSTRUCTIONS.*.md
 /TEST.*.ps1
 /DLSS5-*.md
+# Notes that apply only to this machine.
+/AGENTS.local.md

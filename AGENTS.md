@@ -2,6 +2,8 @@
 
 Pluri-Bot is the engine of a composable AI bootstrap: one self-contained `.cmd` package that carries a shared engine and the mission content of one task. The engine started as DLSS5-ADDER's bootstrap, and the DLSS mission now lives in its own repository, [DLSS5-Bot](https://github.com/astenlund/DLSS5-Bot), which vendors this engine. Deferred ideas are tracked as Exploring drafts in `.nightshift/FEATURES.md`; those entries are not approved work, so do not implement them unless the user explicitly asks.
 
+When `AGENTS.local.md` exists beside this file, read it as well. Git ignores it, and it holds notes that apply only to this machine, such as where the clones of the downstream projects sit.
+
 ## Layout
 
 - `engine/wrapper.cmd` and `engine/payload.ps1` are the engine's source. The wrapper is the batch block with the engine version declaration (`rem PLURI_BOT_ENGINE_VERSION=<n>`), the empty `MISSION` and `STATE` section markers and the two payload markers on adjacent lines; `payload.ps1` holds the PowerShell payload between them, exactly as the engine file carries it, with the matching declaration `$script:PluriBotEngineVersion = <n>`. `tools/Join-Engine.ps1` joins them into the engine file, the engine form: empty `MISSION` and `STATE` sections and no build mark, so the engine file's SHA-256 is the engine hash of every package assembled from it. The engine refuses a package with the legacy version declaration as a legacy package. `tools/Get-PayloadDefinitions.ps1` returns the payload definitions of an engine file or a package, which a tool dot-sources to call the engine's functions.
