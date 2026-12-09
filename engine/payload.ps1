@@ -1705,7 +1705,7 @@ public static class PluriBotFileNative
 '@
 }
 
-$script:PluriBotEngineVersion = 1
+$script:PluriBotEngineVersion = 2
 # The version declarations and the build mark. Both declarations name the engine version; the optional mark line, directly after the
 # batch declaration, sets the dev or local mark and lies outside the hashed engine text. A file with the legacy batch declaration is a
 # legacy package, which this engine refuses.
@@ -4884,19 +4884,29 @@ function Test-PluriBotLocalMissionPublished {
     return Test-PluriBotIdentityTrusted $Local $Trust
 }
 
+function Test-PluriBotUpdateMissionPublished {
+    param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
+
+    # The update paths' test: a mission equal to the incoming release's is that release's published mission, whatever this machine records
+    # for the copy, so the copy takes the release whole rather than keeping a mission the release would write anyway.
+    if ($Local.MissionSha256 -ceq $Chosen.MissionSha256) { return $true }
+
+    return Test-PluriBotLocalMissionPublished $Local $Trust
+}
+
 function Test-PluriBotEngineOnlyUpdate {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
 
     # From v59 an edited DLSS copy keeps its mission and takes only the release's engine; every other update replaces the whole file.
     if ($null -eq $Local.State -or $Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
 
-    return -not (Test-PluriBotLocalMissionPublished $Local $Trust)
+    return -not (Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust)
 }
 
 function New-PluriBotUpdatedCopyBytes {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
 
-    $missionPublished = Test-PluriBotLocalMissionPublished $Local $Trust
+    $missionPublished = Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust
     $engineOnly = Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust
     $fromMission = $null
     if ($null -ne $Local.State) {
@@ -4907,10 +4917,10 @@ function New-PluriBotUpdatedCopyBytes {
     # A Take over a local engine backs up the copy being replaced. Other updates keep the pending backup's hash.
     $engineBackupSha256 = if (Test-PluriBotLocalEngine $Local) { $Local.Sha256 } else { Get-PluriBotStateField $pending 'EngineBackupSha256' }
     if ($engineOnly) {
-        # The kept mission keeps its edit marker and the mission it replaced. The release's mission is offered unless it is that same mission,
-        # or the copy's own mission already, as for a copy without a verified own release whose mission is the release's.
+        # The kept mission keeps its edit marker and the mission it replaced. The release's mission is offered unless it is that same mission;
+        # a copy whose own mission is the release's takes the whole file instead.
         $replaced = $Local.State.ReplacedMissionHash
-        $offered = if (($null -ne $replaced -and $replaced -ceq $Chosen.MissionSha256) -or $Local.MissionSha256 -ceq $Chosen.MissionSha256) { $null } else { $Chosen.MissionSha256 }
+        $offered = if ($null -ne $replaced -and $replaced -ceq $Chosen.MissionSha256) { $null } else { $Chosen.MissionSha256 }
         $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -KeptMission $true -OfferedMissionHash $offered
         # A pending engine-only record keeps reporting from the state the user last acknowledged, with the newest offer.
         if ($null -ne $pending) { $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -KeptMission $true -OfferedMissionHash $offered }
@@ -5036,7 +5046,7 @@ function Get-PluriBotCopyUpdatePlan {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Gate, [Parameter(Mandatory)]$Trust, $Chosen = $null, [switch]$IsSlot)
 
     if ($IsSlot) { return [pscustomobject]@{ Skip = $false; Backup = $false; KeepBackup = $false; Reason = ''; EngineOnly = $false; Bytes = $null } }
-    $edited = -not (Test-PluriBotLocalMissionPublished $Local $Trust)
+    $edited = -not $(if ($null -ne $Chosen) { Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust } else { Test-PluriBotLocalMissionPublished $Local $Trust })
     $pending = $null -ne $Local.State -and $null -ne $Local.State.Update -and $Local.State.Update.ReplacedEdit
     # The .bkp belongs to the edit the pending update replaced, so a copy edited again since has nowhere safe to keep its new edit,
     # and an engine-only record would drop the pending one's account of that .bkp.
@@ -8493,10 +8503,7 @@ function Complete-PluriBotAgentNotification {
 
 # The engine's release notes, which the what's-changed box shows when the engine changed; each mission adds its own from its PROJECT.json.
 $script:PluriBotReleaseNotes = @(
-    'This package runs on the Pluri-Bot engine, which keeps its state in %LOCALAPPDATA%\Pluri-Bot.'
-    'A new version line starts. A package is numbered as a pair of an engine version and a mission version, such as v1-1. A prime marks an edited mission (v1-1'') or an engine that is not a release''s (v1''-1).'
-    'The environment variables that choose the host, model and effort are renamed, and the old DLSS5_ names are no longer read: PLURI_BOT_AGENT_HOST, PLURI_BOT_CODEX_MODEL, PLURI_BOT_CODEX_EFFORT, PLURI_BOT_CLAUDE_MODEL and PLURI_BOT_CLAUDE_EFFORT.'
-    'An approved local engine change no longer raises the version. It keeps the pair of the release it was built from, and each newer release is offered through Take or Keep.'
+    'A copy whose mission is the same as the mission of the release it updates to now takes that release whole and is no longer marked as edited. Before, such a copy, for example a package first opened offline, kept its mission, was marked as edited and was offered nothing.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.

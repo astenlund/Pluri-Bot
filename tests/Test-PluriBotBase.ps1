@@ -924,6 +924,44 @@ try {
         }
     }
 
+    Invoke-PluriBotCase 'update a DLSS copy without a verified own release whose mission is the release''s takes the release whole, and an edited one keeps its mission' {
+        # A stock copy first opened offline has no release record on this machine, so only its mission's equality to the release's tells it
+        # apart from an edited copy; the local-engine variant has no published mission recorded by an adoption either.
+        $release = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 1 -Unmarked) -Strict
+        $stockBytes = New-PluriBotDlssPackageBytes -MissionVersion 1
+        $localText = [Text.Encoding]::UTF8.GetString($stockBytes).Replace('rem PLURI_BOT_' + 'BUILD=dev' + [char]13, 'rem PLURI_BOT_' + 'BUILD=local' + [char]13)
+        $copies = [ordered]@{
+            stock = Get-PluriBotBootstrapIdentity -Bytes $stockBytes -Strict
+            local = Get-PluriBotBootstrapIdentity -Bytes ([Text.UTF8Encoding]::new($false).GetBytes($localText)) -Strict
+        }
+        Assert-PluriBotTrue ((Test-PluriBotLocalEngine $copies.local) -and $null -eq (Get-PluriBotStateField $copies.local.State 'ReleaseMissionHash')) 'The local-engine copy does not carry the local mark without a recorded published mission.'
+        $trust = (New-PluriBotTrustFixture -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }).Trust
+        $gate = [pscustomobject]@{ Tracked = $false; Backup = $false; BackupTracked = $false; State = 'no-git' }
+        foreach ($name in $copies.Keys) {
+            $copy = $copies[$name]
+            Assert-PluriBotTrue ($copy.MissionSha256 -ceq $release.MissionSha256 -and -not (Test-PluriBotLocalMissionPublished $copy $trust)) "The $name copy is not an unrecorded copy carrying the release's mission."
+            Assert-PluriBotTrue (-not (Test-PluriBotEngineOnlyUpdate $copy $release $trust)) "The $name copy carrying the release's mission was given an engine-only update."
+            $plan = Get-PluriBotCopyUpdatePlan -Local $copy -Gate $gate -Trust $trust -Chosen $release
+            Assert-PluriBotTrue (-not $plan.Skip -and -not $plan.EngineOnly -and -not $plan.Backup) "The $name copy's update plan is not a whole-file update without a .bkp: $($plan | ConvertTo-Json -Compress -Depth 2)"
+            $updated = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $copy -Chosen $release -Trust $trust) -Strict
+            Assert-PluriBotTrue ($updated.PublishedSha256 -ceq $release.PublishedSha256 -and -not $updated.State.MissionEdited -and -not $updated.State.Update.ReplacedEdit -and $updated.State.Update.FromMissionHash -ceq $release.MissionSha256) "The $name copy did not take the release whole as an unedited copy."
+        }
+
+        # A copy whose mission differs from the release's still keeps it, takes only the engine and is offered the release's mission.
+        $edited = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 2) -Strict
+        Assert-PluriBotTrue (Test-PluriBotEngineOnlyUpdate $edited $release $trust) 'A copy with another mission was not given an engine-only update.'
+        $saved = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        try {
+            # The release's engine is this engine, so the release check reads the assembled copy in this process.
+            $script:PluriBotExecutingEngineSha256 = $release.EngineSha256
+            $plan = Get-PluriBotCopyUpdatePlan -Local $edited -Gate $gate -Trust $trust -Chosen $release
+        }
+        finally { $script:PluriBotExecutingEngineSha256 = $saved }
+        Assert-PluriBotTrue (-not $plan.Skip -and $plan.EngineOnly) "The edited copy's update plan is not an engine-only update: $($plan.Reason)"
+        $kept = Get-PluriBotBootstrapIdentity -Bytes ([byte[]]$plan.Bytes) -Strict
+        Assert-PluriBotTrue ($kept.MissionSha256 -ceq $edited.MissionSha256 -and $kept.State.MissionEdited -and $kept.State.Update.OfferedMissionHash -ceq $release.MissionSha256) 'The edited copy did not keep its mission with the release''s mission offered.'
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
