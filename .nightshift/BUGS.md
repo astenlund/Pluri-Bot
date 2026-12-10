@@ -35,12 +35,6 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 **Requires:** none.
 
-### An unverified shared copy can block staging of a release with the same pair
-
-The worker fetches and verifies a release on the game copy's engine. The game copy has no verified own release. The `own-release` branch requires readable STATE with no mission edit or `own_release` entry. It also requires the game copy's published-form hash to match the fetched release's. If the staging decision skips that branch and reaches its pair comparison, an unverified shared copy at that pair makes `Get-PluriBotStageDecision` (`engine/payload.ps1`) return `no-update`. The worker therefore records no trust, and startup cannot apply the release from the shared copy. Startup also omits the canonical recovery message for an untrusted shared copy on the game copy's engine. The staging decision predates the Local engine changes phase, whose code review found it (2026-11-26); deferred by the user's decision. The fix records trust for the verified release in that case, or reports the blocked slot with its remedy.
-
-**Requires:** none.
-
 ### A launch fails when its copy's engine is replaced as it starts
 
 The launcher (`engine/payload.ps1`) records the running engine from the payload the wrapper extracted, then reads the game copy again for its identity, so a trusted write between the two that changes the copy's engine version or engine hash, such as an approved adoption of a changed local engine or another launch's update to a release on another engine, makes that launch exit with `Executing payload and source versions disagree.` (exit 4) before startup reaches its check for a copy changed meanwhile. Nothing is written, and the next launch runs the new copy. The window predates the v1-1 work; the code review of the Local engine changes phase of step 2 found it (2026-11-27), and the user chose to track it. The fix lets that check see a trusted replacement, or names the remedy, a fresh launch, in the message.
