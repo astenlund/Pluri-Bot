@@ -53,6 +53,12 @@ The launcher (`engine/payload.ps1`) records the running engine from the payload 
 
 **Requires:** none.
 
+### The changes box reports a changed mission to an edited copy that already had it
+
+When an update finds an edited copy whose mission is byte-identical to the release's mission, the copy takes the release whole, but `New-PluriBotUpdatedCopyBytes` (`engine/payload.ps1`) records the mission that the edit replaced as the update's `FromMissionHash`. `Write-PluriBotChangesBox` compares that hash with the new mission and, when they differ, tells the user `THE MISSION CHANGED. Review it before arming.`, although the mission is the one the copy already ran. Nothing wrong is written, and arming still works; the message only asks for a review the user does not need. Engine v2 routes an edited DLSS copy into this case for the first time. Found by the code review of the engine v2 release candidate (2026-12-10) and deferred by the user's decision; the fix reports the mission as unchanged when the copy's own mission equals the release's.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove the now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`). The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
