@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "tag": "v2",
+  "engine_version": 2,
+  "engine_sha256": "267e52aa80606f94ae63308f4159a7be42135d57a6259c2170d9ead5283870e8",
+  "base_sha256": "bb078beb2638f685298c6a885d547ac79a12b6c0b3eace088cd432cbe5a04d22",
+  "commit": null,
+  "outcomes": {
+    "review": "pass"
+  },
+  "superseded": null
+}
