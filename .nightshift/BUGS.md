@@ -47,6 +47,12 @@ The launcher (`engine/payload.ps1`) records the running engine from the payload 
 
 **Requires:** none.
 
+### A failed readback download erases an earlier failing readback
+
+`tools/Publish-EngineRelease.ps1` keeps an earlier passing readback when a retry's download fails, but not an earlier failing one: when an attempt's readback finds a published file that differs from the record, `publication.json` records `readback: fail` with the actual hashes, and when a retry's download then fails, the `finally` block overwrites that record with `readback: unanswered` and null hashes. The release stays published either way, and the first attempt's output said that the readback failed, but the stored evidence that the published release is bad is gone, and the retry asks only for another try once GitHub answers. Found by the code review of the engine v2 release candidate (2026-12-10) and deferred by the user's decision; the fix keeps an earlier `fail` record, with its hashes, when a later download fails, as the tool already does for an earlier `pass`.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove the now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`). The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
