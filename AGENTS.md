@@ -31,6 +31,7 @@ When `AGENTS.local.md` exists beside this file, read it as well. Git ignores it,
 - Before every push, run `tools/Invoke-PrivacySweep.ps1 -Range <outgoing range>` (for a first push, `-Range HEAD`); its literal terms live outside the repository, in the LocalAppData `release-records\sweep-terms.txt`, and a hit or a missing terms file stops the push.
 - Give a working branch a name that no tag has, such as `step3`; this repository also holds the tag `legacy-v67`. In particular, never start a branch name with `v` followed by a digit, because every release tag of the new line has that shape: `v<engine version>` in this repository and `v<engine version>-<mission version>` in DLSS5-Bot. When a branch and a tag share a name, Git refuses a push that names the branch by that name alone.
 - Releases: the `legacy-v67` release, made by hand, publishes the imported legacy v67 engine and its hello-world base. Engine releases of the new line, from v1, follow the release procedure below.
+- When you run `/nightshift:ready` in this project, also report the engine's release status after the Nightshift report. Name the engine version that `rem PLURI_BOT_ENGINE_VERSION` in `engine/wrapper.cmd` declares on `main` and the newest version that has a record in `records/releases/`, with that record's outcomes. If the declared version has no record, or its record does not show a passing publication and readback, say that the current engine is unreleased, so that the user can decide whether to release it before work raises the version again.
 
 ## Release procedure
 
