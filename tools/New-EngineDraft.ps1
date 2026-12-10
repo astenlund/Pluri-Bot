@@ -25,7 +25,8 @@ if ($existing.Count -eq 0) {
 if (-not $existing[0].draft) { throw "Release $Tag is already published." }
 foreach ($name in $names) {
     if ($name -cin $existing[0].assets) { continue }
-    # Without --clobber, gh refuses to replace an asset that an overlapping run uploaded meanwhile, and the comparison below then decides.
+    # Without --clobber, gh refuses to replace an asset that an overlapping run uploaded meanwhile, so this run stops, and a rerun finds the
+    # asset in the listing and leaves the decision to the comparison below.
     & gh release upload $Tag (Join-Path $BuildDirectory $name) --repo $repository
     if ($LASTEXITCODE -ne 0) { throw "Uploading $name to the draft $Tag failed." }
     "uploaded $name to the draft $Tag"
