@@ -1705,7 +1705,7 @@ public static class PluriBotFileNative
 '@
 }
 
-$script:PluriBotEngineVersion = 2
+$script:PluriBotEngineVersion = 3
 # The version declarations and the build mark. Both declarations name the engine version; the optional mark line, directly after the
 # batch declaration, sets the dev or local mark and lies outside the hashed engine text. A file with the legacy batch declaration is a
 # legacy package, which this engine refuses.
@@ -5219,6 +5219,19 @@ function Show-PluriBotCanonicalRecovery {
     throw [IO.IOException]::new('No available diagnostic destination for the canonical bootstrap. Clear a destination collision and retry.')
 }
 
+function Test-PluriBotCanonicalRecoveryDue {
+    param($Canonical, [Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Trust)
+
+    # An untrusted slot needs recovery when it would otherwise be taken: a release ahead of this copy's own, or, for a copy without a
+    # verified own release, a slot on a newer engine, since an untrusted slot at the copy's own engine version is never taken.
+    if ($null -eq $Canonical -or (Test-PluriBotIdentityTrusted $Canonical $Trust) -or -not (Test-PluriBotIdentityAhead $Canonical $Local $Trust)) { return $false }
+    if ((Get-PluriBotOwnRelease $Local $Trust) -cne 'none' -or $Canonical.Version -gt $Local.Version) { return $true }
+
+    # Such a slot at a pair this machine records with other bytes needs recovery too, because staging never passes it: the worker records
+    # the release at the slot's pair and stages it only once the slot is moved aside.
+    return $null -ne (Get-PluriBotReleaseRecord $Canonical $Trust)
+}
+
 function Show-PluriBotStageRecovery {
     param([string]$Reason = '')
 
@@ -5537,11 +5550,7 @@ function Invoke-PluriBotStartupReconciliation {
                 $localAnswer = $null
             }
             if ($state.CanonicalMalformed) { Show-PluriBotCanonicalRecovery }
-            # An untrusted slot needs recovery when it would otherwise be taken: a release ahead of this copy's own, or, for a copy without a
-            # verified own release, a slot on a newer engine, since an untrusted slot at the copy's own engine version is never taken.
-            $untrustedAhead = $null -ne $state.Canonical -and -not (Test-PluriBotIdentityTrusted $state.Canonical $state.Machine.Trust) -and (Test-PluriBotIdentityAhead $state.Canonical $local $state.Machine.Trust)
-            if ($untrustedAhead -and (Get-PluriBotOwnRelease $local $state.Machine.Trust) -ceq 'none' -and $state.Canonical.Version -le $local.Version) { $untrustedAhead = $false }
-            if ($untrustedAhead) { Show-PluriBotCanonicalRecovery }
+            if (Test-PluriBotCanonicalRecoveryDue -Canonical $state.Canonical -Local $local -Trust $state.Machine.Trust) { Show-PluriBotCanonicalRecovery }
             # A re-executed launch leaves leftover stage metadata to the next launch, so one refused for a second transition writes nothing.
             if (-not $reexecuted -and $null -ne $state.Stage -and $state.Stage.Kind -cin @('metadata-only', 'interrupted')) {
                 Remove-PluriBotStageState $state.Machine.Trust
@@ -6022,6 +6031,10 @@ function Get-PluriBotStageDecision {
     # A copy without a verified own release that is the latest release's verified bytes becomes verified by recording that release.
     if ($Current.Release -ceq 'none' -and $Current.Unedited -and $Current.PublishedSha256 -ceq $Remote.PublishedSha256) { return & $result 'own-release' '' $removeMismatch (-not $recorded) }
     $ahead = Test-PluriBotReleaseAhead -Release $pair -Own $Current.Release -OwnEngine $Current.Engine
+    # For a copy without a verified own release, an unverified slot at the release's pair holds the release back without being taken itself,
+    # and startup names no such slot for recovery. Recording the verified release lets the next launch adopt the slot when it holds the
+    # release's bytes, and otherwise name the slot for recovery, after which this release is staged.
+    if ($ahead -and $Current.Release -ceq 'none' -and $null -ne $State.Canonical -and (Get-PluriBotPairKey $State.Canonical) -ceq $pair -and -not (Test-PluriBotIdentityTrusted $State.Canonical $trust)) { return & $result 'no-update' '' $removeMismatch (-not $recorded) }
     if ($ahead -and $null -ne $State.Canonical) { $ahead = Test-PluriBotReleaseAhead -Release $pair -Own (Get-PluriBotPairKey $State.Canonical) -OwnEngine $State.Canonical.Version }
     if ($ahead -and $State.Stage.Kind -ceq 'trusted') { $ahead = Test-PluriBotReleaseAhead -Release $pair -Own (Get-PluriBotPairKey $State.Stage.Identity) -OwnEngine $State.Stage.Identity.Version }
 
@@ -6049,12 +6062,12 @@ function Invoke-PluriBotRemoteStaging {
         if ($decision.Action -ceq 'refused') { return [pscustomobject]@{ State = 'failed'; Category = 'parse'; RemoteVersion = $Remote.Version; RemoteRelease = $pair; Reason = $decision.Reason } }
         if ($decision.Action -ceq 'stage-blocked') { return [pscustomobject]@{ State = 'failed'; Category = 'stage-blocked'; RemoteVersion = $Remote.Version; RemoteRelease = $pair; Reason = $decision.Reason } }
         if ($decision.RemoveMismatch) { Remove-PluriBotStageState -Trust $state.Machine.Trust -TrustedFetch $Remote; $state = Read-PluriBotSharedBootstrapState }
-        if ($decision.Action -ceq 'own-release') {
+        # Neither stages: the copy's own release, or an unverified slot at the release's pair, only records the verified release.
+        if ($decision.Action -cin @('own-release', 'no-update')) {
             if ($decision.RecordTrust) { Write-PluriBotReleaseTrust $Remote }
 
             return [pscustomobject]@{ State = 'no-update' }
         }
-        if ($decision.Action -ceq 'no-update') { return [pscustomobject]@{ State = 'no-update' } }
         # The release record is written before the command is replaced, so a stop between the stage's writes leaves a command it proves.
         if ($decision.RecordTrust) { Write-PluriBotReleaseTrust $Remote }
         $state = Read-PluriBotSharedBootstrapState
@@ -8503,7 +8516,7 @@ function Complete-PluriBotAgentNotification {
 
 # The engine's release notes, which the what's-changed box shows when the engine changed; each mission adds its own from its PROJECT.json.
 $script:PluriBotReleaseNotes = @(
-    'A copy whose mission is the same as the mission of the release it updates to now takes that release whole and is no longer marked as edited. Before, such a copy, for example a package first opened offline, kept its mission, was marked as edited and was offered nothing.'
+    'A shared copy that this machine holds no release record for no longer keeps a copy from updating to a release with the same version pair. When the update fetches that release, this machine now records it, so the next launch takes the shared copy if it holds the release, and otherwise names the shared copy to move aside, after which the update proceeds. Before, every launch silently skipped the update.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.

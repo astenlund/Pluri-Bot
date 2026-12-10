@@ -964,6 +964,54 @@ try {
         Assert-PluriBotTrue ($kept.MissionSha256 -ceq $edited.MissionSha256 -and $kept.State.MissionEdited -and $kept.State.Update.OfferedMissionHash -ceq $release.MissionSha256) 'The edited copy did not keep its mission with the release''s mission offered.'
     }
 
+    Invoke-PluriBotCase 'stage a release over an unverified shared copy at its pair records the release, so the shared copy is adopted when it holds the release and named for recovery when it does not' {
+        # The game copy has no verified own release and is not the release's published form, so the release is ahead of it and staging
+        # reaches the shared copy, which sits at the release's pair without a release record on this machine.
+        $copy = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 1) -Strict
+        $release = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 2 -Unmarked) -Strict
+        $pair = Get-PluriBotPairKey $release
+        $engine = @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+        $current = [pscustomobject]@{ Engine = $copy.Version; Release = 'none'; PublishedSha256 = $copy.PublishedSha256; Unedited = $null -ne $copy.State -and -not $copy.State.MissionEdited }
+        $slots = [ordered]@{
+            release = $release
+            other = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 2) -Strict
+        }
+        foreach ($name in $slots.Keys) {
+            $slot = $slots[$name]
+            $trust = (New-PluriBotTrustFixture -Engine $engine).Trust
+            Assert-PluriBotTrue ((Get-PluriBotPairKey $slot) -ceq $pair -and -not (Test-PluriBotIdentityTrusted $slot $trust) -and (Get-PluriBotOwnRelease $copy $trust) -ceq 'none') "The $name shared copy is not an unverified copy at the release's pair beside a copy without an own release."
+            $state = [pscustomobject]@{ Machine = [pscustomobject]@{ Trust = $trust }; Stage = [pscustomobject]@{ Kind = 'absent' }; Canonical = $slot }
+            $decision = Get-PluriBotStageDecision -Remote $release -State $state -Current $current
+            Assert-PluriBotTrue ($decision.Action -ceq 'no-update' -and $decision.RecordTrust) "Staging over the $name shared copy did not record the release: $($decision | ConvertTo-Json -Compress)"
+
+            # The worker records the release's published form under its pair.
+            $trust = (New-PluriBotTrustFixture -Whole @{ $pair = $release.PublishedSha256 } -Engine $engine).Trust
+            $recovery = Test-PluriBotCanonicalRecoveryDue -Canonical $slot -Local $copy -Trust $trust
+            if ($name -ceq 'release') {
+                Assert-PluriBotTrue ((Test-PluriBotIdentityTrusted $slot $trust) -and -not $recovery) 'The shared copy holding the release was not verified by the release record, or was named for recovery.'
+                $reconciled = Get-PluriBotReconciliationDecision -Executing $copy -Local $copy -Canonical $slot -Stage $null -Trust $trust
+                Assert-PluriBotTrue ($reconciled.Action -ceq 'adopt' -and $reconciled.Chosen.PublishedSha256 -ceq $release.PublishedSha256) "The next launch does not adopt the verified shared copy: $($reconciled.Action)"
+            }
+            else {
+                Assert-PluriBotTrue $recovery 'The shared copy with other bytes at a recorded pair was not named for recovery.'
+                $state.Machine.Trust = $trust
+                $again = Get-PluriBotStageDecision -Remote $release -State $state -Current $current
+                Assert-PluriBotTrue ($again.Action -ceq 'no-update' -and -not $again.RecordTrust) "Staging again over the shared copy with other bytes was not a no-update without a record: $($again | ConvertTo-Json -Compress)"
+                # Once the user moves the shared copy aside, the worker stages the release.
+                $state.Canonical = $null
+                $moved = Get-PluriBotStageDecision -Remote $release -State $state -Current $current
+                Assert-PluriBotEqual $moved.Action 'staged' 'The release was not staged once the shared copy was moved aside.'
+            }
+        }
+
+        # A copy with a verified own release below the release keeps its earlier decision: startup already names the untrusted shared copy
+        # for recovery, so staging records nothing.
+        $owned = [pscustomobject]@{ Engine = $copy.Version; Release = [string]$copy.Version + '-1'; PublishedSha256 = $copy.PublishedSha256; Unedited = $false }
+        $state = [pscustomobject]@{ Machine = [pscustomobject]@{ Trust = (New-PluriBotTrustFixture -Engine $engine).Trust }; Stage = [pscustomobject]@{ Kind = 'absent' }; Canonical = $release }
+        $decision = Get-PluriBotStageDecision -Remote $release -State $state -Current $owned
+        Assert-PluriBotTrue ($decision.Action -ceq 'no-update' -and -not $decision.RecordTrust) "Staging for a copy with a verified own release recorded the release over the shared copy: $($decision | ConvertTo-Json -Compress)"
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
