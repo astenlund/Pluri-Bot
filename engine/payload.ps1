@@ -209,10 +209,14 @@ function Invoke-PluriBotGitTrackedPathQuery {
     param(
         [Parameter(Mandatory=$true)][string]$GitPath,
         [Parameter(Mandatory=$true)][string]$RepositoryRoot,
-        [Parameter(Mandatory=$true)][string]$Pathspec
+        [Parameter(Mandatory=$true)][string]$Pathspec,
+        # Matches an index entry whose name differs only in case, as the file system on Windows resolves it to the same file.
+        [switch]$IgnoreCase
     )
 
-    $process = Start-PluriBotGitProcess -GitPath $GitPath -Arguments @('-C', $RepositoryRoot, 'ls-files', '-z', '--', $Pathspec) -Purpose 'Git tracking query'
+    $query = if ($IgnoreCase) { ':(literal,icase)' + $Pathspec } else { $Pathspec }
+    $comparison = if ($IgnoreCase) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $process = Start-PluriBotGitProcess -GitPath $GitPath -Arguments @('-C', $RepositoryRoot, 'ls-files', '-z', '--', $query) -Purpose 'Git tracking query'
     try {
         $stdout = $process.StandardOutput.ReadToEnd()
         $stderr = $process.StandardError.ReadToEnd()
@@ -221,7 +225,7 @@ function Invoke-PluriBotGitTrackedPathQuery {
             throw [IO.InvalidDataException]::new("Could not inspect Git tracking for updater: $stderr")
         }
         foreach ($record in $stdout.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {
-            if ([string]::Equals($record, $Pathspec, [StringComparison]::Ordinal)) {
+            if ([string]::Equals($record, $Pathspec, $comparison)) {
                 return $true
             }
         }
@@ -4378,11 +4382,13 @@ function Get-PluriBotUpdaterGitGate {
         if (-not $status.StartsWith(' M ', [StringComparison]::Ordinal) -or $status.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries).Count -ne 1 -or -not (Test-PluriBotGateTrusted -Local $Local -Trust $Trust -State $State -AdoptingEngine $AdoptingEngine)) { throw [IO.InvalidDataException]::new('Updater Git state blocks replacement: ' + $status.Replace([char]0, [char]32)) }
     }
     elseif (-not $tracked -and $status.Length -gt 0 -and -not $status.StartsWith('?? ', [StringComparison]::Ordinal)) { throw [IO.InvalidDataException]::new('Untracked updater Git state is ambiguous.') }
-    $backupTracked = $tracked -and (Invoke-PluriBotGitTrackedPathQuery -GitPath $git.Source -RepositoryRoot $root -Pathspec ($relative + '.bkp'))
+    # The engine accepts its declared file name in any case, so a .bkp committed under an earlier spelling of the copy still counts.
+    $backupTracked = Invoke-PluriBotGitTrackedPathQuery -GitPath $git.Source -RepositoryRoot $root -Pathspec ($relative + '.bkp') -IgnoreCase
 
     # A tracked updater needs no .bkp while it holds its published mission: Git holds the committed copy. An edited tracked copy gets one.
+    # An untracked updater gets one too, unless Git tracks the .bkp: then the .bkp is written only for an edit that nothing else would keep.
     # The state carries the backup's tracking too, so a .bkp that Git starts tracking after planning fails the later comparison.
-    return [pscustomobject]@{ Tracked = $tracked; Backup = -not $tracked; BackupTracked = $backupTracked; State = $root + [char]0 + [string]$tracked + [char]0 + [string]$backupTracked + [char]0 + $status }
+    return [pscustomobject]@{ Tracked = $tracked; Backup = -not $tracked -and -not $backupTracked; BackupTracked = $backupTracked; State = $root + [char]0 + [string]$tracked + [char]0 + [string]$backupTracked + [char]0 + $status }
 }
 
 $script:PluriBotFailureCategories = @('network', 'http', 'rate-limit', 'parse', 'mutex', 'disk', 'notification', 'worker-completion', 'stage-blocked', 'integrity-collision')
@@ -5062,7 +5068,7 @@ function Get-PluriBotCopyUpdatePlan {
         return [pscustomobject]@{ Skip = $false; Backup = $Gate.Backup; KeepBackup = $false; Reason = ''; EngineOnly = $true; Bytes = $bytes }
     }
     $backup = $Gate.Backup -or $edited
-    if ($backup -and $Gate.Tracked -and $Gate.BackupTracked) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = ('This copy''s mission differs from its published version and needs ' + $script:PluriBotSelfFileName + '.bkp before an update, but Git tracks that .bkp file, so the update was not applied. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then run ' + $script:PluriBotSelfFileName + ' again.') } }
+    if ($backup -and $Gate.BackupTracked) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = ('This copy''s mission differs from its published version and needs ' + $script:PluriBotSelfFileName + '.bkp before an update, but Git tracks that .bkp file, so the update was not applied. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then run ' + $script:PluriBotSelfFileName + ' again.') } }
 
     return [pscustomobject]@{ Skip = $false; Backup = $backup; KeepBackup = $pending; Reason = ''; EngineOnly = $false; Bytes = $null }
 }
@@ -8517,6 +8523,7 @@ function Complete-PluriBotAgentNotification {
 # The engine's release notes, which the what's-changed box shows when the engine changed; each mission adds its own from its PROJECT.json.
 $script:PluriBotReleaseNotes = @(
     'A shared copy that this machine holds no release record for no longer keeps a copy from updating to a release with the same version pair. When the update fetches that release, this machine now records it, so the next launch takes the shared copy if it holds the release, and otherwise names the shared copy to move aside, after which the update proceeds. Before, every launch silently skipped the update.'
+    'An update no longer overwrites a .bkp file that Git tracks beside a copy that Git does not track. Such an update now leaves the .bkp alone, and an update that would keep an edited mission only in that .bkp is skipped with a message that says how to stop Git tracking it.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.
@@ -10040,16 +10047,11 @@ function Get-PluriBotOfferedReleaseSlot {
 }
 
 function Assert-PluriBotBackupUntracked {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Action)
+    param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Action)
 
-    # The gate reports the .bkp as tracked only beside a tracked copy, so a write that keeps the edit as the .bkp asks Git about the .bkp itself.
+    # A write that keeps the edit as the .bkp needs a .bkp that Git does not track, whether or not Git tracks the copy.
     $gate = Get-PluriBotUpdaterGitGate -Local $Local -Trust $State.Machine.Trust -State $State
-    $tracked = $gate.BackupTracked
-    if (-not $tracked) {
-        try { $tracked = Test-PluriBotGitTracksPath ($Path + '.bkp') }
-        catch [IO.InvalidDataException] { throw [InvalidOperationException]::new($Action + (' keeps your edited file as ' + $script:PluriBotSelfFileName + '.bkp, but Git could not tell whether it tracks that .bkp file (' + $_.Exception.Message + '), so nothing was changed. Repair the repository so Git can inspect it, then try again.')) }
-    }
-    if ($tracked) { throw [InvalidOperationException]::new($Action + (' keeps your edited file as ' + $script:PluriBotSelfFileName + '.bkp, but Git tracks that .bkp file, so nothing was changed. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then try again.')) }
+    if ($gate.BackupTracked) { throw [InvalidOperationException]::new($Action + (' keeps your edited file as ' + $script:PluriBotSelfFileName + '.bkp, but Git tracks that .bkp file, so nothing was changed. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then try again.')) }
 }
 
 function Invoke-PluriBotTakeReleaseMission {
@@ -10066,7 +10068,7 @@ function Invoke-PluriBotTakeReleaseMission {
         $read = Read-PluriBotOfferedPackage -Path $Path -Captured $captured -ExpectMission $ExpectMission -Offered $Offered
         $local = $read.Local
         $state = Read-PluriBotSharedBootstrapState -AllowMalformedCanonical -AllowUnavailable
-        Assert-PluriBotBackupUntracked -Path $Path -Local $local -State $state -Action 'Taking the release''s mission'
+        Assert-PluriBotBackupUntracked -Local $local -State $state -Action 'Taking the release''s mission'
         $slot = Get-PluriBotOfferedReleaseSlot -State $state -Current $read.Current -Offered $Offered
         if (Test-PluriBotLocalEngine $read.Current) {
             # A copy on a local engine keeps it: the release's mission is written onto its own engine and recorded as the published mission
@@ -10101,7 +10103,7 @@ function Get-PluriBotMergeInputs {
     try {
         $read = Read-PluriBotOfferedPackage -Path $Path -Captured $Captured -ExpectMission $ExpectMission -Offered $Offered
         $state = Read-PluriBotSharedBootstrapState -AllowMalformedCanonical -AllowUnavailable
-        Assert-PluriBotBackupUntracked -Path $Path -Local $read.Local -State $state -Action 'Merging'
+        Assert-PluriBotBackupUntracked -Local $read.Local -State $state -Action 'Merging'
         $slot = Get-PluriBotOfferedReleaseSlot -State $state -Current $read.Current -Offered $Offered
 
         return [pscustomobject]@{ Current = $read.Current; Release = $slot.MissionFiles; ReleaseHash = $Offered; Ancestor = (Get-PluriBotMergeAncestor $read.Current) }
@@ -10287,7 +10289,7 @@ function Write-PluriBotMergedMission {
         $read = Read-PluriBotOfferedPackage -Path $Path -Captured $Captured -ExpectMission $Inputs.Current.MissionSha256 -Offered $Inputs.ReleaseHash
         $local = $read.Local
         $state = Read-PluriBotSharedBootstrapState -AllowMalformedCanonical -AllowUnavailable
-        Assert-PluriBotBackupUntracked -Path $Path -Local $local -State $state -Action 'Merging'
+        Assert-PluriBotBackupUntracked -Local $local -State $state -Action 'Merging'
         $merged = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $Inputs.ReleaseHash; OwnRelease = (Get-PluriBotStateOwnRelease $local.State); Update = $null; Records = [object[]]@() }
         $bytes = Set-PluriBotPackageSections -Bytes ([byte[]]$local.Bytes) -Bodies ([ordered]@{ MISSION = $Result.Body; STATE = (ConvertTo-PluriBotStateBody $merged) })
         $written = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict

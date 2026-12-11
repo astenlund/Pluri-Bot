@@ -1012,6 +1012,66 @@ try {
         Assert-PluriBotTrue ($decision.Action -ceq 'no-update' -and -not $decision.RecordTrust) "Staging for a copy with a verified own release recorded the release over the shared copy: $($decision | ConvertTo-Json -Compress)"
     }
 
+    Invoke-PluriBotCase 'update leaves a .bkp that Git tracks beside an untracked copy, and skips an update that would replace an edit there' {
+        # A game folder in a repository that tracks the copy's .bkp but not the copy itself, as when a user commits the .bkp an earlier
+        # update wrote and leaves the copy out. The .bkp was written under an earlier spelling of the copy's name, which the engine accepts
+        # in any case, so Git indexes it in lowercase.
+        $folder = Join-Path $script:ScratchRoot 'tracked-backup'
+        $null = New-Item -ItemType Directory -Force $folder
+        $git = { param([string[]]$Arguments) $text = (& git -C $folder -c user.name=suite -c user.email=suite@example.invalid -c commit.gpgsign=false @Arguments 2>&1 | Out-String); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text.Trim() }
+        $null = & $git @('init', '--quiet')
+        $copyPath = Join-Path $folder 'DLSS5-Bot.cmd'
+        $stockBytes = New-PluriBotDlssPackageBytes -MissionVersion 1
+        [IO.File]::WriteAllBytes((Join-Path $folder 'dlss5-bot.cmd.bkp'), $stockBytes)
+        $null = & $git @('add', 'dlss5-bot.cmd.bkp')
+        $null = & $git @('commit', '--quiet', '-m', 'backup')
+        [IO.File]::WriteAllBytes($copyPath, $stockBytes)
+        $placed = {
+            param([byte[]]$Bytes)
+            $identity = Get-PluriBotBootstrapIdentity -Bytes $Bytes -Strict
+            $identity | Add-Member -NotePropertyName Path -NotePropertyValue $copyPath -Force
+
+            return $identity
+        }
+        $trust = (New-PluriBotTrustFixture -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }).Trust
+        $stock = & $placed $stockBytes
+        $gate = Get-PluriBotUpdaterGitGate -Local $stock -Trust $trust
+        Assert-PluriBotTrue (-not $gate.Tracked -and $gate.BackupTracked -and -not $gate.Backup) "The gate did not report the tracked .bkp beside the untracked copy, or still asked for a .bkp: $($gate | ConvertTo-Json -Compress)"
+
+        # An unedited copy's previous form is a published release, so its update goes ahead without the .bkp.
+        $release = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 1 -Unmarked) -Strict
+        $plan = Get-PluriBotCopyUpdatePlan -Local $stock -Gate $gate -Trust $trust -Chosen $release
+        Assert-PluriBotTrue (-not $plan.Skip -and -not $plan.EngineOnly -and -not $plan.Backup) "The unedited copy's update is not a whole-file update without a .bkp: $($plan | ConvertTo-Json -Compress -Depth 2)"
+
+        # An engine-only update keeps the edit in the copy, so it goes ahead without the .bkp too.
+        $edited = & $placed (New-PluriBotDlssPackageBytes -MissionVersion 2)
+        $saved = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        try {
+            $script:PluriBotExecutingEngineSha256 = $release.EngineSha256
+            $plan = Get-PluriBotCopyUpdatePlan -Local $edited -Gate $gate -Trust $trust -Chosen $release
+        }
+        finally { $script:PluriBotExecutingEngineSha256 = $saved }
+        Assert-PluriBotTrue (-not $plan.Skip -and $plan.EngineOnly -and -not $plan.Backup) "The edited copy's engine-only update is not one without a .bkp: $($plan.Reason)"
+
+        # A whole-file update replaces an edited mission, whose only copy would be the .bkp, so it is skipped with the remedy. No supported
+        # launch reaches that branch with an edited copy: an edited DLSS copy takes the engine-only update above, and a hello-world copy
+        # runs no update plan. The branch is a defensive one, so the case calls the plan directly with an edited hello-world copy to show it.
+        $helloRelease = Get-PluriBotBootstrapIdentity -Bytes (ConvertTo-PluriBotUnmarkedBytes $script:CandidateBytes) -Strict
+        $files = [ordered]@{}
+        foreach ($name in $script:CandidateIdentity.MissionFiles.Keys) { $files[$name] = $script:CandidateIdentity.MissionFiles[$name] }
+        $files['MISSION.md'] = [byte[]]($files['MISSION.md'] + [Text.Encoding]::ASCII.GetBytes('An edited line.' + [char]13 + [char]10))
+        $helloEdited = & $placed (Set-PluriBotPackageSections -Bytes $script:CandidateBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $files) }))
+        Assert-PluriBotTrue ($helloEdited.MissionSha256 -cne $helloRelease.MissionSha256 -and -not (Test-PluriBotEngineOnlyUpdate $helloEdited $helloRelease $trust)) 'The edited hello-world copy is not one that a whole-file update replaces.'
+        $plan = Get-PluriBotCopyUpdatePlan -Local $helloEdited -Gate $gate -Trust $trust -Chosen $helloRelease
+        Assert-PluriBotTrue ($plan.Skip -and $plan.Reason.Contains('git rm --cached')) "The update that would replace the edit beside the tracked .bkp was not skipped with the remedy: $($plan | ConvertTo-Json -Compress -Depth 2)"
+
+        # Once Git stops tracking the .bkp, the untracked copy gets its .bkp again.
+        $null = & $git @('rm', '--cached', '--quiet', 'dlss5-bot.cmd.bkp')
+        $null = & $git @('commit', '--quiet', '-m', 'untrack')
+        $gate = Get-PluriBotUpdaterGitGate -Local $stock -Trust $trust
+        Assert-PluriBotTrue (-not $gate.BackupTracked -and $gate.Backup) "The gate did not ask for a .bkp beside the untracked copy once Git stopped tracking it: $($gate | ConvertTo-Json -Compress)"
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
