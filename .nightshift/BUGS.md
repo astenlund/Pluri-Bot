@@ -29,27 +29,9 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Open
 
-### A tracked `.bkp` beside an untracked updater is overwritten
-
-`Get-PluriBotUpdaterGitGate` (`engine/payload.ps1`) asks Git whether it tracks the `.bkp` only when it tracks the updater, and otherwise reports `Backup = $true` for an untracked updater, so adoption (`Invoke-PluriBotBootstrapAdoption`), and an update through the copy update plan, replace a `.bkp` that Git tracks beside an untracked updater; the dirty tracked `.bkp` can then block the next game session's Git preflight. The gate predates the v1-1 work, which carried it unchanged into the rewritten adoption. Found by the code review of the Local engine changes phase of step 2 (2026-11-26) and deferred by the user's decision; the fix checks the `.bkp`'s tracking for an untracked updater too and gives each writer a defined outcome when it is tracked.
-
-**Requires:** none.
-
-### A launch fails when its copy's engine is replaced as it starts
-
-The launcher (`engine/payload.ps1`) records the running engine from the payload the wrapper extracted, then reads the game copy again for its identity, so a trusted write between the two that changes the copy's engine version or engine hash, such as an approved adoption of a changed local engine or another launch's update to a release on another engine, makes that launch exit with `Executing payload and source versions disagree.` (exit 4) before startup reaches its check for a copy changed meanwhile. Nothing is written, and the next launch runs the new copy. The window predates the v1-1 work; the code review of the Local engine changes phase of step 2 found it (2026-11-27), and the user chose to track it. The fix lets that check see a trusted replacement, or names the remedy, a fresh launch, in the message.
-
-**Requires:** none.
-
 ### A failed readback download erases an earlier failing readback
 
 `tools/Publish-EngineRelease.ps1` keeps an earlier passing readback when a retry's download fails, but not an earlier failing one: when an attempt's readback finds a published file that differs from the record, `publication.json` records `readback: fail` with the actual hashes, and when a retry's download then fails, the `finally` block overwrites that record with `readback: unanswered` and null hashes. The release stays published either way, and the first attempt's output said that the readback failed, but the stored evidence that the published release is bad is gone, and the retry asks only for another try once GitHub answers. Found by the code review of the engine v2 release candidate (2026-12-10) and deferred by the user's decision; the fix keeps an earlier `fail` record, with its hashes, when a later download fails, as the tool already does for an earlier `pass`.
-
-**Requires:** none.
-
-### The changes box reports a changed mission to an edited copy that already had it
-
-When an update finds an edited copy whose mission is byte-identical to the release's mission, the copy takes the release whole, but `New-PluriBotUpdatedCopyBytes` (`engine/payload.ps1`) records the mission that the edit replaced as the update's `FromMissionHash`. `Write-PluriBotChangesBox` compares that hash with the new mission and, when they differ, tells the user `THE MISSION CHANGED. Review it before arming.`, although the mission is the one the copy already ran. Nothing wrong is written, and arming still works; the message only asks for a review the user does not need. Engine v2 routes an edited DLSS copy into this case for the first time. Found by the code review of the engine v2 release candidate (2026-12-10) and deferred by the user's decision; the fix reports the mission as unchanged when the copy's own mission equals the release's.
 
 **Requires:** none.
 
