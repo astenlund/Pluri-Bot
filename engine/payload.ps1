@@ -3305,6 +3305,14 @@ function Remove-PluriBotExecutingPayload {
     }
 }
 
+function Assert-PluriBotExecutingCopyCurrent {
+    param([Parameter(Mandatory)]$Identity)
+
+    # The wrapper extracted the running payload from this file moments before, so a file that no longer carries the running engine was
+    # replaced as this launch started, for example by another launch's update. Nothing has been written yet, and a new launch runs the file.
+    if ($Identity.Version -ne $script:PluriBotEngineVersion -or $Identity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw [InvalidOperationException]::new($script:PluriBotSelfFileName + ' changed while this launch was starting, for example because another launch updated it. Nothing was written. Launch it again.') }
+}
+
 function Test-PluriBotChildEnvelope {
     return Test-PluriBotReexecGuardValues ([string]$env:PLURI_BOT_REEXEC_CHILD) ([string]$env:PLURI_BOT_REEXEC_FROM_ENGINE) ([string]$env:PLURI_BOT_REEXEC_TO_ENGINE)
 }
@@ -8525,6 +8533,7 @@ function Complete-PluriBotAgentNotification {
 $script:PluriBotReleaseNotes = @(
     'A shared copy that this machine holds no release record for no longer keeps a copy from updating to a release with the same version pair. When the update fetches that release, this machine now records it, so the next launch takes the shared copy if it holds the release, and otherwise names the shared copy to move aside, after which the update proceeds. Before, every launch silently skipped the update.'
     'An update no longer overwrites a .bkp file that Git tracks beside a copy that Git does not track. Such an update now leaves the .bkp alone, and an update that would keep an edited mission only in that .bkp is skipped with a message that says how to stop Git tracking it.'
+    'A launch that starts just as another launch updates the same copy now says that the file changed and that you should launch it again. Before, it stopped with a message about disagreeing versions.'
     'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
@@ -11389,7 +11398,7 @@ try {
         if ($request.Kind -cin @('task', 'menu')) { Set-PluriBotLaunchOverrides $launch }
         try { $script:PluriBotExecutingIdentity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($SelfPath)) -Strict }
         catch [FormatException], [Text.Json.JsonException], [Text.DecoderFallbackException] { throw [IO.InvalidDataException]::new("This $($script:PluriBotSelfFileName) is damaged: $($_.Exception.Message) Restore $SelfPath.bkp or download the published file again.") }
-        if ($script:PluriBotExecutingIdentity.Version -ne $script:PluriBotEngineVersion -or $script:PluriBotExecutingIdentity.EngineSha256 -cne $script:PluriBotExecutingEngineSha256) { throw 'Executing payload and source versions disagree.' }
+        Assert-PluriBotExecutingCopyCurrent -Identity $script:PluriBotExecutingIdentity
         $processExitCode = Invoke-PluriBotPackage -SelfPath $SelfPath -Request $request
     }
 }

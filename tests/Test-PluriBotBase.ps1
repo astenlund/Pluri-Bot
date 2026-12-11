@@ -1090,6 +1090,25 @@ try {
         }
     }
 
+    Invoke-PluriBotCase 'a launch whose copy no longer carries the running engine refuses and says to launch again' {
+        $saved = @{ Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue); FileName = $script:PluriBotSelfFileName }
+        try {
+            $script:PluriBotExecutingEngineSha256 = $script:CandidateIdentity.EngineSha256
+            $script:PluriBotSelfFileName = 'Pluri-Bot.cmd'
+            Assert-PluriBotExecutingCopyCurrent -Identity $script:CandidateIdentity
+            # Another launch's update replaced the copy with one on a newer engine after the wrapper extracted this launch's payload.
+            $replaced = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotHelloPackageBytes -EngineVersion ($script:CandidateVersion + 1))
+            $message = $null
+            try { Assert-PluriBotExecutingCopyCurrent -Identity $replaced }
+            catch { $message = $_.Exception.Message }
+            Assert-PluriBotTrue ($null -ne $message -and $message.Contains('Pluri-Bot.cmd changed while this launch was starting') -and $message.Contains('Launch it again.')) "The refusal does not name the remedy: $message"
+        }
+        finally {
+            $script:PluriBotExecutingEngineSha256 = $saved.Engine
+            $script:PluriBotSelfFileName = $saved.FileName
+        }
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
