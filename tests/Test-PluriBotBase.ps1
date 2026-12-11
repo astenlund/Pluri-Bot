@@ -1072,6 +1072,24 @@ try {
         Assert-PluriBotTrue (-not $gate.BackupTracked -and $gate.Backup) "The gate did not ask for a .bkp beside the untracked copy once Git stopped tracking it: $($gate | ConvertTo-Json -Compress)"
     }
 
+    Invoke-PluriBotCase 'update an edited copy whose mission is the release''s reports the mission unchanged, and a pending update keeps its starting point' {
+        # The copy's edit replaced another published mission, and the release brings the mission the copy already holds.
+        $release = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 1 -Unmarked) -Strict
+        $replaced = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 2) -Strict).MissionSha256
+        $stockBytes = New-PluriBotDlssPackageBytes -MissionVersion 1
+        $stockSha256 = (Get-PluriBotBootstrapIdentity -Bytes $stockBytes -Strict).Sha256
+        $trust = (New-PluriBotTrustFixture -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }).Trust
+        $pendingRecord = New-PluriBotUpdateRecord -FromVersion $release.Version -FromMissionHash $replaced -FromSha256 $stockSha256
+        $starts = [ordered]@{ 'no pending update' = @($null, $release.MissionSha256); 'a pending update' = @($pendingRecord, $replaced) }
+        foreach ($name in $starts.Keys) {
+            $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $true; ReplacedMissionHash = $replaced; Update = $starts[$name][0]; Records = @() }
+            $edited = Get-PluriBotBootstrapIdentity -Bytes (Set-PluriBotPackageSections -Bytes $stockBytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })) -Strict
+            Assert-PluriBotTrue ($edited.State.MissionEdited -and $edited.MissionSha256 -ceq $release.MissionSha256 -and -not (Test-PluriBotEngineOnlyUpdate $edited $release $trust)) "The copy with $name is not an edited copy holding the release's mission."
+            $updated = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $edited -Chosen $release -Trust $trust) -Strict
+            Assert-PluriBotEqual $updated.State.Update.FromMissionHash $starts[$name][1] "The update of the copy with $name did not record the expected starting mission."
+        }
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'

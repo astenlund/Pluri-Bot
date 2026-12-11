@@ -4916,7 +4916,8 @@ function New-PluriBotUpdatedCopyBytes {
     $engineOnly = Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust
     $fromMission = $null
     if ($null -ne $Local.State) {
-        if ($Local.State.MissionEdited) { $fromMission = $Local.State.ReplacedMissionHash }
+        # An edited copy whose own mission is the release's already ran the mission the update brings, so the update starts from it.
+        if ($Local.State.MissionEdited -and $Local.MissionSha256 -cne $Chosen.MissionSha256) { $fromMission = $Local.State.ReplacedMissionHash }
         elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
     }
     $pending = if ($null -ne $Local.State) { $Local.State.Update } else { $null }
@@ -8524,6 +8525,7 @@ function Complete-PluriBotAgentNotification {
 $script:PluriBotReleaseNotes = @(
     'A shared copy that this machine holds no release record for no longer keeps a copy from updating to a release with the same version pair. When the update fetches that release, this machine now records it, so the next launch takes the shared copy if it holds the release, and otherwise names the shared copy to move aside, after which the update proceeds. Before, every launch silently skipped the update.'
     'An update no longer overwrites a .bkp file that Git tracks beside a copy that Git does not track. Such an update now leaves the .bkp alone, and an update that would keep an edited mission only in that .bkp is skipped with a message that says how to stop Git tracking it.'
+    'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.
