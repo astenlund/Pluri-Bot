@@ -104,6 +104,14 @@ Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in hos
 
 A sibling mission for general mod configuration that reads the DLSS machine and game notes without writing them, refuses incompatible mod combinations (such as GTA IV DXVK over RTX Remix) and resolves conflicts where it can.
 
+### [HDR mission](features/hdr-mission.md)
+
+A new mission would set up HDR output in games. It would live in its own repository and vendor this engine.
+
+### [Reflex 2 mission](features/reflex2-mission.md)
+
+A new mission would help users set up NVIDIA Reflex 2 in games. It would live in its own repository and vendor this engine.
+
 ## Launch preflight
 
 ### [Diagnosis-only recovery sessions](features/diagnosis-only-recovery-sessions.md)
