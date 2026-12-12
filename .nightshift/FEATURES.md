@@ -112,6 +112,10 @@ A new mission would set up HDR output in games. It would live in its own reposit
 
 A new mission would help users set up NVIDIA Reflex 2 in games. It would live in its own repository and vendor this engine.
 
+### [Multi-mission packages](features/multi-mission-packages.md)
+
+One `.cmd` package would carry several missions. When the package absorbs another `.cmd` package, it would merge the incoming mission and tooling. It would offer an engine upgrade if the incoming package has a newer engine version. The package would track each mission's version, and each mission could upgrade on its own when the update check finds a newer version of that mission on GitHub. A combined launch would start with one research agent for each mission (user direction, 2026-12-12). Each researcher would start from its mission's current state in the target (user direction, 2026-12-12). The controlling agent would need the user's approval before reworking what a mission has already applied (user direction, 2026-12-12). A versioned backup such as Git would lessen the risk of that rework (user direction, 2026-12-12). The session's controlling agent would judge where the missions' paths conflict or combine well, then choose the way forward and the order of the missions (user direction, 2026-12-12). Whether the controlling agent pairs researchers to work out a plan together remains open (user idea, 2026-12-12).
+
 ## Launch preflight
 
 ### [Diagnosis-only recovery sessions](features/diagnosis-only-recovery-sessions.md)
