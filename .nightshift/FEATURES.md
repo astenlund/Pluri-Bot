@@ -122,6 +122,10 @@ One `.cmd` package would carry several missions. When the package absorbs anothe
 
 A new mission, in its own package, would install an AI host on a computer that has none and sign the user in so that an AI-driven mission can run next. It supersedes Offer AI host install.
 
+### [Render-Bot](features/render-bot.md)
+
+A new project, Render-Bot, would ship one multi-mission package for missions that change how a game produces a frame. It would accept missions from any vendor. The first package would include DLSS 5 and Reflex 2. HDR is also in scope. Each mission would keep its own repository and release line, and Render-Bot would build its package from their releases. Each mission that depends on specific hardware would check the machine and fail closed.
+
 ## Launch preflight
 
 ### [Diagnosis-only recovery sessions](features/diagnosis-only-recovery-sessions.md)
