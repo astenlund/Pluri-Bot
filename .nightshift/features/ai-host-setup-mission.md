@@ -1,0 +1,7 @@
+---
+status: exploring
+---
+
+# AI host setup mission
+
+A new mission would install an AI host on a computer that has none (user idea, 2026-12-13). A user would run it before any other mission on a computer that has not used AI tools before, or together with another mission (user idea, 2026-12-13). Today the engine needs an AI host, Claude Code or Codex CLI, to run the agent of every mission. When the engine finds neither, the launch stops with the message "Install Claude Code or Codex CLI, sign in, then run the launcher again." The [Offer AI host install](offer-ai-host-install.md) feature already plans an engine offer to install a host at that point, and its settled design covers the install route, unattended launches, removal and sign-in on another device. The [Multi-mission packages](multi-mission-packages.md) draft explores how one package would carry several missions. Open questions: whether this mission would replace, wrap or reuse the engine offer that the Offer AI host install feature plans; what installs the host before any agent exists, since the mission's own agent needs a host to run; which hosts the mission installs and how it chooses between them; how it handles sign-in and administrator rights; whether it lives in its own repository, as the HDR and Reflex 2 missions would; and how a combined launch would start the next mission once the host is installed. Captured 2026-12-13.
