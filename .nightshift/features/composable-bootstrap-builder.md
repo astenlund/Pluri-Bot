@@ -17,7 +17,7 @@ Evolve DLSS5-ADDER into a general AI-powered deployment tool. A universal base .
 
 ## Execution and updates
 
-- Execute launches an AI agent unless the mission declares the scripted execution mode (see Scripted execution and export), where the agent is the fallback. The other menu operations launch an agent only where stated.
+- Execute launches an AI agent unless the mission declares the scripted execution mode (see Scripted execution and export), where the agent can be the fallback. The other menu operations launch an agent only where stated.
 - The Engine-only auto-update slice replaces the engine and re-embeds the installed mission content unchanged, for a DLSS copy whose published form is not this machine's whole-file record for its version, which is how an edited mission shows (user decisions, 2026-11-11; spec `development/v59-engine-update/2026-11-11-v59-engine-update-design.md`). A copy whose published form matches that record keeps the whole-file update, so the engine and the release's mission arrive together, and packages of other missions do not update. From engine v2, a copy whose mission hash equals the release's mission hash also takes the whole-file update, whatever this machine records, so a stock copy without a verified own release is not marked as edited ([`BUGS_HISTORY.md`](../BUGS_HISTORY.md), under "A copy without a verified own release is marked edited by a release carrying its own mission"). Before an engine-only write the release's own engine checks the result, and a refusal skips the update.
 - That re-embed of unchanged mission content is not a mission content write, so it keeps the test records, since the mission hash is unchanged, but it still disarms the package. Re-arming is then one menu action while the gate still passes, and the user may rerun tests first.
 - In an engine-only update the release's mission is not applied with the engine. When it differs from the mission the edit replaced, or that mission is unknown, it is offered separately and the user chooses whether to take it; taking it is a mission content write, so it disarms the package and removes its test records.
@@ -171,7 +171,8 @@ The display check is the first case and becomes a post-run check of the DLSS mis
 
 ## Scripted execution and export
 
-- A mission declares the scripted execution mode to assert that its helpers cover the whole run, however they were authored. In that mode Execute, and a scenario run alike, runs the helpers without an agent and falls back to the agent only on a failed precondition, step or post-run check.
+- A mission declares the scripted execution mode to assert that its helpers cover the whole run, however they were authored. In that mode, Execute and scenario runs start by running the helpers without an agent. Only a failed precondition, step or post-run check can trigger agent fallback. After such a failure, the engine can fall back to an agent if an AI host is available (user direction, 2026-12-13). If no AI host is available after such a failure, the run ends in failure (user direction, 2026-12-13). Who decides whether to fall back remains open (user direction, 2026-12-13). One idea is to combine settings with user approval (user idea, 2026-12-13). Who would give that approval remains open.
+- Does an installed host count as available for agent fallback if nobody is signed in to it?
 - The post-run checks run once more when the fallback agent finishes, and that final result decides the run without a second fallback.
 - When the mission declares the scripted execution mode, an Export standalone script menu item is offered only while the Arm gate is satisfied (for a mission with no required tests, only while armed). It writes the helpers plus a small runner into a self-contained .ps1 that needs neither the bootstrapper nor an AI host.
 - The runner keeps the preconditions, the target assertion and the post-run checks inline as pass or fail steps.
@@ -220,7 +221,7 @@ The display check is the first case and becomes a post-run check of the DLSS mis
 ## Related
 
 - Connected to [Restricted agent capability boundary](restricted-agent-capability-boundary.md).
-- Connected to [Offer AI host install](offer-ai-host-install.md).
+- Connected to [AI host setup mission](ai-host-setup-mission.md).
 - Connected to [Non-interactive mode](non-interactive-mode.md).
 
 Captured 2026-10-21, expanded 2026-10-23. Repository home captured 2026-10-23. Earlier open questions settled, Pack up added and the MVP cut on 2026-10-23, with trust expectations softened for personal use.

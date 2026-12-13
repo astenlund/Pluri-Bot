@@ -118,19 +118,13 @@ One `.cmd` package would carry several missions. When the package absorbs anothe
 
 ### [AI host setup mission](features/ai-host-setup-mission.md)
 
-A new mission would install an AI host, Claude Code or Codex CLI, on a computer that has none. A user would run it before or together with other missions. It relates to the planned engine offer in [Offer AI host install](features/offer-ai-host-install.md).
+A new mission, in its own package, would install an AI host on a computer that has none and sign the user in so that an AI-driven mission can run next. It supersedes Offer AI host install.
 
 ## Launch preflight
 
 ### [Diagnosis-only recovery sessions](features/diagnosis-only-recovery-sessions.md)
 
 When a startup check fails but the AI host can still launch, start a diagnosis-only session that helps repair the cause while game modifications stay blocked until the check passes. The first case, missing Git under Git metadata, shipped in bootstrap v46 (see FEATURES_HISTORY.md). The second case, repository inspection failing while Git is present, shipped in v48; each further startup failure joins as its own decision.
-
-**Requires:** none.
-
-### [Offer AI host install](features/offer-ai-host-install.md)
-
-When no AI host is installed, offer an attended, per-user install through the vendor's verified route, with sign-in completable on another device via a QR code of the login link, and an offer to remove what was installed when the session ends.
 
 **Requires:** none.
 

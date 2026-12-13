@@ -1,6 +1,6 @@
 # Non-interactive mode
 
-Add a launch mode in which the agent does its best to complete the task without user interaction: it makes the decisions it would otherwise ask about, and where a step cannot proceed without the user it records why and moves on or stops. Connected to [Composable AI bootstrap builder](composable-bootstrap-builder.md), whose approval mode (default, manual or auto; an allowlist is deferred) and scripted execution mode are adjacent, to [Offer AI host install](offer-ai-host-install.md), and to [Mistral Vibe host](mistral-vibe-host.md).
+Add a launch mode in which the agent does its best to complete the task without user interaction: it makes the decisions it would otherwise ask about, and where a step cannot proceed without the user it records why and moves on or stops. Connected to [Composable AI bootstrap builder](composable-bootstrap-builder.md), whose approval mode (default, manual or auto; an allowlist is deferred) and scripted execution mode are adjacent, to [AI host setup mission](ai-host-setup-mission.md), and to [Mistral Vibe host](mistral-vibe-host.md).
 
 ## Settled design
 

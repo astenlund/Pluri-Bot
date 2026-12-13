@@ -1,5 +1,7 @@
 # Offer AI host install
 
+The [AI host setup mission](ai-host-setup-mission.md) superseded this feature on 2026-12-13. This file remains as a historical design record.
+
 When neither Claude Code nor Codex CLI is installed, offer to install one instead of stopping with "Install Claude Code or Codex CLI, sign in, then run the launcher again." Motivating case: a support mission on a machine the user does not own or set up, such as a client's PC or a relative's laptop, where the launcher should get from double-click to a running agent without a separate setup trip. Connected to [Composable AI bootstrap builder](composable-bootstrap-builder.md), whose non-DLSS missions make this case common, to [Mistral Vibe host](mistral-vibe-host.md), which would add a third install candidate, and to [Non-interactive mode](non-interactive-mode.md).
 
 ## Settled design
