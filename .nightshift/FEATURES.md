@@ -98,10 +98,6 @@ Pre-dependency-analysis brainstorms live here. An entry is a draft feature whose
 
 Give the agent task-limited read access and a small set of bootstrapper-mediated operation tools, enforcing permitted reads, writes, helper execution and network access outside the prompt.
 
-### [Mistral Vibe host](features/mistral-vibe-host.md)
-
-Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in host detection, the interactive choice, `--host`, `--model`, `PLURI_BOT_AGENT_HOST` and the per-host model and effort settings.
-
 ### [Mod configuration sibling](features/mod-configuration-sibling.md)
 
 A sibling mission for general mod configuration that reads the DLSS machine and game notes without writing them, refuses incompatible mod combinations (such as GTA IV DXVK over RTX Remix) and resolves conflicts where it can.
@@ -177,6 +173,14 @@ Move the release suite's engine cases, the ones that test engine behavior on any
 ### [Non-interactive mode](features/non-interactive-mode.md)
 
 A package-configured launch mode in which the agent completes the task without asking: the host keeps its visible interactive session with a no-prompt permission mode (`dontAsk` on Claude Code, `--ask-for-approval never` with a sandbox on Codex), steps needing confirmation are skipped with a recorded reason, and DLSS sessions record visual verification as pending.
+
+**Requires:** none.
+
+## AI hosts
+
+### [Mistral Vibe host](features/mistral-vibe-host.md)
+
+Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in host detection, the interactive choice, `--host`, `--model`, `PLURI_BOT_AGENT_HOST` and the per-host model and effort settings. Delivery starts with a go or no-go check of whether Vibe's models are good enough for the game-session rules.
 
 **Requires:** none.
 
