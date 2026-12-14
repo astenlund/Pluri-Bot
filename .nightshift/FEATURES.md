@@ -184,6 +184,14 @@ Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in hos
 
 **Requires:** none.
 
+## Console display
+
+### [Fixed-screen menu](features/fixed-screen-menu.md)
+
+Draw every engine screen in place within the console's alternate screen buffer, using ANSI escape sequences instead of printing new lines, so that the console never grows a scrollbar while the engine owns it.
+
+**Requires:** none.
+
 ## (add sections as features emerge)
 
 Nothing captured yet.
