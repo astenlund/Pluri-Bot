@@ -188,7 +188,7 @@ Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in hos
 
 ### [Fixed-screen menu](features/fixed-screen-menu.md)
 
-Draw every engine screen in place within the console's alternate screen buffer, using ANSI escape sequences instead of printing new lines, so that the console never grows a scrollbar while the engine owns it.
+Draw every engine screen in place within the console's alternate screen buffer, using ANSI escape sequences instead of printing new lines, so that the console never grows a scrollbar while the engine owns it. The proposed direction gives each kind of component its own renderer, with a text component that pages and reflows when the window is resized.
 
 **Requires:** none.
 
