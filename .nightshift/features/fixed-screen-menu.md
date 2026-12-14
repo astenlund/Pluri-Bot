@@ -7,6 +7,7 @@ Draw the engine's interactive screens in place within one fixed screen, using AN
 - Every engine screen draws in place: the menu and its header, the choice lists, the what's-changed box, Configure, the Stores view and the confirmations (user direction, 2026-12-14).
 - The engine keeps the fixed screen in the console's alternate screen buffer, which `ESC[?1049h` enters and `ESC[?1049l` leaves (user direction, 2026-12-14). The alternate screen has no scrollback, and leaving it shows the user's earlier output again. The engine does not resize the console buffer, because that works only in the classic console and changes a setting that the user owns.
 - The engine leaves the alternate screen before it starts an AI host session or any other work that prints as a normal console program, and enters it again when the menu returns.
+- The design keeps the drawing code as simple as the goals allow, because the engine travels inside every single `.cmd` package, and the package should not grow by megabytes without need (user direction, 2026-12-14). The components and renderers that the proposed direction describes are held to that limit, so the design chooses the smallest set of components that covers the engine's screens rather than a general-purpose UI framework.
 
 ## Proposed direction
 
