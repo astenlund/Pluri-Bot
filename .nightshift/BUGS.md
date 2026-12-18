@@ -29,12 +29,6 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Open
 
-### A failed readback download erases an earlier failing readback
-
-`tools/Publish-EngineRelease.ps1` keeps an earlier passing readback when a retry's download fails, but not an earlier failing one: when an attempt's readback finds a published file that differs from the record, `publication.json` records `readback: fail` with the actual hashes, and when a retry's download then fails, the `finally` block overwrites that record with `readback: unanswered` and null hashes. The release stays published either way, and the first attempt's output said that the readback failed, but the stored evidence that the published release is bad is gone, and the retry asks only for another try once GitHub answers. Found by the code review of the engine v2 release candidate (2026-12-10) and deferred by the user's decision; the fix keeps an earlier `fail` record, with its hashes, when a later download fails, as the tool already does for an earlier `pass`.
-
-**Requires:** none.
-
 ### Git checks compare the copy's path in exact letter case
 
 The engine accepts a copy under its declared file name in any letter case, but several places in `engine/payload.ps1` compare the launch spelling of the copy's path, or of a file that the engine names after the copy, with Git's index or Git's output in exact letter case. When Git indexes the copy under another spelling than the launch path, such as `dlss5-bot.cmd` beside a launch of `DLSS5-Bot.cmd`, the query in `Get-PluriBotUpdaterGitGate` of whether Git tracks the copy and the gate's Git status query of the copy read the tracked copy as untracked, so the updater can replace or back up a tracked copy without the guards that apply to one. The Git preflight in `Get-PluriBotBaselineGitProtection` reads that copy as untracked too, but there the miss blocks too much rather than too little: `Get-PluriBotGitProtection` then does not apply its exception for a trusted, modified, tracked copy, and refuses the launch. The `.engine.bkp` check through `Test-PluriBotGitTracksPath` has its own trigger: it misses a tracked engine backup when Git indexes the backup under another spelling than the launch spelling plus `.engine.bkp`, whatever the copy's spelling, so a Take over a local engine can overwrite that backup.
