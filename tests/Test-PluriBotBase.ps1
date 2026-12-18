@@ -1109,6 +1109,23 @@ try {
         }
     }
 
+    Invoke-PluriBotCase 'suite wrapper exits nonzero when its output file cannot be opened, and otherwise passes on the suite''s exit code' {
+        # The off-screen runner reports only the wrapper's exit code, so a suite that never ran must not exit 0.
+        $folder = Join-Path $script:ScratchRoot 'suite-wrapper'
+        $null = New-Item -ItemType Directory -Force $folder
+        $stub = Join-Path $folder 'Stub-Suite.ps1'
+        [IO.File]::WriteAllText($stub, "param([string]`$UpdaterPath)`r`n""stub ran with `$UpdaterPath""`r`nexit 3`r`n")
+        $wrapper = Join-Path $PSScriptRoot '..\tools\Invoke-SuiteToFile.ps1'
+        $missing = Join-Path $folder 'missing\output.txt'
+        $null = & pwsh -NoProfile -File $wrapper -UpdaterPath 'base.cmd' -OutputPath $missing -Suite $stub 2>&1
+        Assert-PluriBotTrue ($LASTEXITCODE -ne 0) "The wrapper exited $LASTEXITCODE although it could not open $missing."
+        Assert-PluriBotTrue (-not (Test-Path -LiteralPath $missing)) 'The wrapper wrote an output file into a folder that does not exist.'
+        $output = Join-Path $folder 'output.txt'
+        $null = & pwsh -NoProfile -File $wrapper -UpdaterPath 'base.cmd' -OutputPath $output -Suite $stub 2>&1
+        Assert-PluriBotEqual $LASTEXITCODE 3 'The wrapper did not pass on the suite''s exit code.'
+        Assert-PluriBotTrue ((Get-Content -LiteralPath $output -Raw).Contains('stub ran with base.cmd')) 'The wrapper did not write the suite''s output to its output file.'
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
