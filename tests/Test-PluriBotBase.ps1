@@ -1072,6 +1072,67 @@ try {
         Assert-PluriBotTrue (-not $gate.BackupTracked -and $gate.Backup) "The gate did not ask for a .bkp beside the untracked copy once Git stopped tracking it: $($gate | ConvertTo-Json -Compress)"
     }
 
+    Invoke-PluriBotCase 'Git checks find the copy, its engine backup, the game notes and the game folder that Git indexes under another letter case' {
+        # A repository that tracks the game folder, the copy, its engine backup and the game notes in lowercase, after the user renamed the
+        # folder and the files on disk to another letter case outside Git. Git on Windows does not notice such a rename, so its index and its
+        # status output keep the lowercase spelling, while a launch names each path as the disk spells it.
+        $root = Join-Path $script:ScratchRoot 'case-renamed'
+        $null = New-Item -ItemType Directory -Force (Join-Path $root 'game')
+        $git = { param([string[]]$Arguments) $text = (& git -C $root -c user.name=suite -c user.email=suite@example.invalid -c commit.gpgsign=false @Arguments 2>&1 | Out-String); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text.Trim() }
+        $null = & $git @('init', '--quiet')
+        $stockBytes = New-PluriBotDlssPackageBytes -MissionVersion 1
+        $lower = @{ 'dlss5-bot.cmd' = $stockBytes; 'dlss5-bot.cmd.engine.bkp' = $stockBytes; 'dlss5-bot.md' = [Text.Encoding]::ASCII.GetBytes("notes`r`n"); 'other.txt' = [Text.Encoding]::ASCII.GetBytes("other`r`n") }
+        foreach ($name in $lower.Keys) { [IO.File]::WriteAllBytes((Join-Path $root ('game\' + $name)), $lower[$name]) }
+        $null = & $git @('add', '--', 'game')
+        $null = & $git @('commit', '--quiet', '-m', 'game')
+        $caseRename = { param([string]$From, [string]$To, [switch]$Directory) $step = $From + '.case-rename'; if ($Directory) { [IO.Directory]::Move($From, $step); [IO.Directory]::Move($step, $To) } else { [IO.File]::Move($From, $step); [IO.File]::Move($step, $To) } }
+        & $caseRename (Join-Path $root 'game') (Join-Path $root 'Game') -Directory
+        $folder = Join-Path $root 'Game'
+        & $caseRename (Join-Path $folder 'dlss5-bot.cmd') (Join-Path $folder 'DLSS5-Bot.cmd')
+        & $caseRename (Join-Path $folder 'dlss5-bot.cmd.engine.bkp') (Join-Path $folder 'DLSS5-Bot.cmd.engine.bkp')
+        & $caseRename (Join-Path $folder 'dlss5-bot.md') (Join-Path $folder 'DLSS5-Bot.md')
+        $indexed = @((& $git @('ls-files')) -split '\r?\n') -join '|'
+        Assert-PluriBotEqual $indexed 'game/dlss5-bot.cmd|game/dlss5-bot.cmd.engine.bkp|game/dlss5-bot.md|game/other.txt' 'Git does not index the fixture under the lowercase spelling.'
+        $copyPath = Join-Path $folder 'DLSS5-Bot.cmd'
+        $notesPath = Join-Path $folder 'DLSS5-Bot.md'
+        # The copy is modified, as arming or absorbing modifies a tracked copy, which the preflight lets through only for a trusted, tracked copy.
+        $editedBytes = New-PluriBotDlssPackageBytes -MissionVersion 2
+        [IO.File]::WriteAllBytes($copyPath, $editedBytes)
+        $edited = Get-PluriBotBootstrapIdentity -Bytes $editedBytes -Strict
+        $edited | Add-Member -NotePropertyName Path -NotePropertyValue $copyPath -Force
+        $store = Join-Path $root 'localappdata'
+        $null = New-PluriBotTestStore $store
+        Write-PluriBotMachineTrustFixture -MachineDirectory (Join-Path $store 'Pluri-Bot') -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+        $trust = (New-PluriBotTrustFixture -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }).Trust
+
+        # The gate reads the copy as tracked, so a tracked copy's guards apply: no .bkp, and only a trusted copy's lone modification passes.
+        $gate = Get-PluriBotUpdaterGitGate -Local $edited -Trust $trust
+        Assert-PluriBotTrue ($gate.Tracked -and -not $gate.Backup) "The gate did not read the copy that Git indexes in lowercase as tracked: $($gate | ConvertTo-Json -Compress)"
+        $untrusted = (New-PluriBotTrustFixture).Trust
+        $message = $null
+        try { $null = Get-PluriBotUpdaterGitGate -Local $edited -Trust $untrusted }
+        catch [IO.InvalidDataException] { $message = $_.Exception.Message }
+        Assert-PluriBotTrue ($null -ne $message -and $message.StartsWith('Updater Git state blocks replacement: ', [StringComparison]::Ordinal)) "The gate let an untrusted, modified, tracked copy through: $message"
+
+        # The .engine.bkp check finds the engine backup that Git tracks under another spelling, so a Take over a local engine leaves it alone.
+        Assert-PluriBotTrue (Test-PluriBotGitTracksPath (Get-PluriBotEngineBackupPath $copyPath)) 'The .engine.bkp check missed the engine backup that Git indexes in lowercase.'
+
+        Invoke-PluriBotWithLocalAppData -Path $store -Action {
+            # The preflight lets the trusted, modified, tracked copy through, and still inspects the game folder that Git indexes in lowercase.
+            $protection = Get-PluriBotGitProtection -GameDirectory $folder -UpdaterPath $copyPath -GameNotesPath $notesPath -BackupPath ($copyPath + '.bkp')
+            Assert-PluriBotTrue ($protection.IsUpdaterTracked -and -not $protection.ShouldAbort) "The preflight refused the trusted, modified copy that Git tracks in lowercase: $($protection | ConvertTo-Json -Compress)"
+            [IO.File]::WriteAllBytes((Join-Path $folder 'other.txt'), [Text.Encoding]::ASCII.GetBytes("changed`r`n"))
+            $protection = Get-PluriBotGitProtection -GameDirectory $folder -UpdaterPath $copyPath -GameNotesPath $notesPath -BackupPath ($copyPath + '.bkp')
+            Assert-PluriBotTrue ($protection.ShouldAbort -and (@($protection.BlockingEntries) -join '|') -ceq ' M game/other.txt') "The preflight did not block on the changed file in the game folder that Git indexes in lowercase: $($protection | ConvertTo-Json -Compress)"
+
+            # The session-change list leaves out the copy and the game notes, the session's expected output, which Git names in lowercase,
+            # and keeps the other change.
+            [IO.File]::WriteAllBytes($notesPath, [Text.Encoding]::ASCII.GetBytes("notes written by the session`r`n"))
+            $changes = Get-PluriBotSessionChanges -UpdaterPath $copyPath
+            Assert-PluriBotTrue ($changes.state -ceq 'ok' -and (@($changes.entries) -join '|') -ceq ' M game/other.txt') "The session-change list kept the game notes or the copy that Git names in lowercase, or lost the other change: $($changes | ConvertTo-Json -Compress)"
+        }
+    }
+
     Invoke-PluriBotCase 'update an edited copy whose mission is the release''s reports the mission unchanged, and a pending update keeps its starting point' {
         # The copy's edit replaced another published mission, and the release brings the mission the copy already holds.
         $release = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 1 -Unmarked) -Strict

@@ -190,7 +190,8 @@ function Invoke-PluriBotGitStatusPorcelainZ {
         [Parameter(Mandatory=$true)][string]$Pathspec
     )
 
-    $process = Start-PluriBotGitProcess -GitPath $GitPath -Arguments @('-C', $RepositoryRoot, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', $Pathspec) -Purpose 'Git status'
+    # The pathspec matches in any letter case, as the file system on Windows resolves the path; Git names each entry as its index spells it.
+    $process = Start-PluriBotGitProcess -GitPath $GitPath -Arguments @('-C', $RepositoryRoot, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', (':(literal,icase)' + $Pathspec)) -Purpose 'Git status'
     try {
         $stdout = $process.StandardOutput.ReadToEnd()
         $stderr = $process.StandardError.ReadToEnd()
@@ -209,14 +210,12 @@ function Invoke-PluriBotGitTrackedPathQuery {
     param(
         [Parameter(Mandatory=$true)][string]$GitPath,
         [Parameter(Mandatory=$true)][string]$RepositoryRoot,
-        [Parameter(Mandatory=$true)][string]$Pathspec,
-        # Matches an index entry whose name differs only in case, as the file system on Windows resolves it to the same file.
-        [switch]$IgnoreCase
+        [Parameter(Mandatory=$true)][string]$Pathspec
     )
 
-    $query = if ($IgnoreCase) { ':(literal,icase)' + $Pathspec } else { $Pathspec }
-    $comparison = if ($IgnoreCase) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-    $process = Start-PluriBotGitProcess -GitPath $GitPath -Arguments @('-C', $RepositoryRoot, 'ls-files', '-z', '--', $query) -Purpose 'Git tracking query'
+    # Matches an index entry whose name differs only in letter case, as the file system on Windows resolves it to the same file. A launch
+    # names a path as the disk spells it, which a case-only rename outside Git leaves different from the index.
+    $process = Start-PluriBotGitProcess -GitPath $GitPath -Arguments @('-C', $RepositoryRoot, 'ls-files', '-z', '--', (':(literal,icase)' + $Pathspec)) -Purpose 'Git tracking query'
     try {
         $stdout = $process.StandardOutput.ReadToEnd()
         $stderr = $process.StandardError.ReadToEnd()
@@ -225,7 +224,7 @@ function Invoke-PluriBotGitTrackedPathQuery {
             throw [IO.InvalidDataException]::new("Could not inspect Git tracking for updater: $stderr")
         }
         foreach ($record in $stdout.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {
-            if ([string]::Equals($record, $Pathspec, $comparison)) {
+            if ([string]::Equals($record, $Pathspec, [StringComparison]::OrdinalIgnoreCase)) {
                 return $true
             }
         }
@@ -262,6 +261,13 @@ function Get-PluriBotGitBlockingEntriesFromPorcelainZ {
     }
 
     return @($blocking)
+}
+
+function Test-PluriBotGitModifiedEntry {
+    param([Parameter(Mandatory)][string]$Entry, [Parameter(Mandatory)][string]$RelativePath)
+
+    # A blocking entry names its path as Git's index spells it, which can differ in letter case from the launch spelling of the same file.
+    return $Entry.StartsWith(' M ', [StringComparison]::Ordinal) -and [string]::Equals($Entry.Substring(3), $RelativePath, [StringComparison]::OrdinalIgnoreCase)
 }
 
 function New-PluriBotNonRepositoryProtection {
@@ -306,7 +312,7 @@ function Get-PluriBotBaselineGitProtection {
     }
 
     $relativeUpdater = [IO.Path]::GetRelativePath($root, [IO.Path]::GetFullPath($UpdaterPath)).Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
-    $allowed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $allowed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # The files the bootstrap owns may stay untracked: the updater, the game notes, the .bkp and the engine backup of a Take over a local engine.
     foreach ($specialPath in @($UpdaterPath, $GameNotesPath, $BackupPath, (Get-PluriBotEngineBackupPath $UpdaterPath))) {
         $relativeSpecial = [IO.Path]::GetRelativePath($root, [IO.Path]::GetFullPath($specialPath)).Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
@@ -4390,8 +4396,7 @@ function Get-PluriBotUpdaterGitGate {
         if (-not $status.StartsWith(' M ', [StringComparison]::Ordinal) -or $status.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries).Count -ne 1 -or -not (Test-PluriBotGateTrusted -Local $Local -Trust $Trust -State $State -AdoptingEngine $AdoptingEngine)) { throw [IO.InvalidDataException]::new('Updater Git state blocks replacement: ' + $status.Replace([char]0, [char]32)) }
     }
     elseif (-not $tracked -and $status.Length -gt 0 -and -not $status.StartsWith('?? ', [StringComparison]::Ordinal)) { throw [IO.InvalidDataException]::new('Untracked updater Git state is ambiguous.') }
-    # The engine accepts its declared file name in any case, so a .bkp committed under an earlier spelling of the copy still counts.
-    $backupTracked = Invoke-PluriBotGitTrackedPathQuery -GitPath $git.Source -RepositoryRoot $root -Pathspec ($relative + '.bkp') -IgnoreCase
+    $backupTracked = Invoke-PluriBotGitTrackedPathQuery -GitPath $git.Source -RepositoryRoot $root -Pathspec ($relative + '.bkp')
 
     # A tracked updater needs no .bkp while it holds its published mission: Git holds the committed copy. An edited tracked copy gets one.
     # An untracked updater gets one too, unless Git tracks the .bkp: then the .bkp is written only for an edit that nothing else would keep.
@@ -8010,7 +8015,7 @@ function Get-PluriBotGitProtection {
         # Arming or absorbing changes a tracked copy, so the managed-updater exception follows engine trust.
         if (Test-PluriBotEngineTrusted $local (Read-PluriBotTrustState).Trust) {
             $relative = [IO.Path]::GetRelativePath($result.RepositoryRoot, $UpdaterPath).Replace([char]92, [char]47)
-            $result.BlockingEntries = @($result.BlockingEntries | Where-Object { $_ -cne (' M ' + $relative) })
+            $result.BlockingEntries = @($result.BlockingEntries | Where-Object { -not (Test-PluriBotGitModifiedEntry -Entry $_ -RelativePath $relative) })
             $result.ShouldAbort = $result.BlockingEntries.Count -gt 0
         }
     }
@@ -8459,7 +8464,7 @@ function Get-PluriBotSessionChanges {
 
     # The startup preflight proved the game directory clean apart from the updater exceptions, and the game notes are expected session output.
     $relativeNotes = [IO.Path]::GetRelativePath($protection.RepositoryRoot, [IO.Path]::GetFullPath($gameNotesPath)).Replace([char]92, [char]47)
-    $entries = @($protection.BlockingEntries | Where-Object { $_ -cne (' M ' + $relativeNotes) })
+    $entries = @($protection.BlockingEntries | Where-Object { -not (Test-PluriBotGitModifiedEntry -Entry $_ -RelativePath $relativeNotes) })
 
     return [ordered]@{ schema_version = 1; state = 'ok'; reason = ''; entries = $entries }
 }
@@ -8535,6 +8540,7 @@ $script:PluriBotReleaseNotes = @(
     'An update no longer overwrites a .bkp file that Git tracks beside a copy that Git does not track. Such an update now leaves the .bkp alone, and an update that would keep an edited mission only in that .bkp is skipped with a message that says how to stop Git tracking it.'
     'A launch that starts just as another launch updates the same copy now says that the file changed and that you should launch it again. Before, it stopped with a message about disagreeing versions.'
     'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
+    'The engine now sees that Git tracks a copy, its backups and the game notes after you rename the file or its folder to another letter case outside Git. Before, an update could replace or back up such a copy as if Git did not track it, and a launch could refuse a trusted copy that arming had changed.'
 )
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.
