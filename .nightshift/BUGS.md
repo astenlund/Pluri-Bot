@@ -39,12 +39,6 @@ The skeptics of the engine v3 review (2026-12-11) found these places while they 
 
 **Requires:** none.
 
-### The off-screen runner reports a suite that never ran as passing
-
-`tools/Invoke-SuiteOffscreen.ps1` starts `tools/Invoke-SuiteToFile.ps1` with `tools/` as its working folder, so a relative `-OutputPath` or `-UpdaterPath` resolves under `tools/`. When the wrapper cannot open its output file, as when the folder does not exist there, PowerShell does not start the suite, and the wrapper's `exit $LASTEXITCODE` then exits 0 because no program set that value. The runner prints `exit 0`, so a suite that never ran reads as a pass. A Nightshift delivery run on 2026-12-18 (run `9906964e`, check `publication-case`, first attempt) met this with `-OutputPath .tmp/run-9906964e/publication-case.txt`: the runner exited 0 after about two seconds and wrote no output file, while a rerun with absolute paths ran the suite. Step 3 of the release procedure in `AGENTS.md` shows a relative `-UpdaterPath build/Pluri-Bot.cmd`, so a release that follows it literally can read a suite that never ran as passing. The fix makes the wrapper, or the runner, exit with a nonzero code when the output file cannot be written or the suite does not start, and resolves relative `-OutputPath` and `-UpdaterPath` against the caller's working folder before the runner starts the wrapper. A test runs the wrapper with an output folder that does not exist and asserts the nonzero exit.
-
-**Requires:** none.
-
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
