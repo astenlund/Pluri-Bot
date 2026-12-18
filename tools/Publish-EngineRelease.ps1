@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 # that the engine version is still higher than every published one. After publication, it downloads the files again into a scratch
 # folder and moves them into the readback folder only once they match the record. A retry reads back a release that an earlier attempt
 # published. publication.json records the readback as pass, fail (a file differs from the record) or unanswered (the download failed),
-# and a failed download keeps a passing readback recorded earlier for the same hashes.
+# and a failed download keeps a passing readback recorded earlier for the same hashes, or a failing readback recorded earlier for the tag
+# with the hashes it found, so a failed download never erases the evidence of an earlier readback.
 $repository = 'astenlund/Pluri-Bot'
 $assets = @('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256')
 $patterns = $assets | ForEach-Object { '--pattern', $_ }
@@ -40,13 +41,15 @@ $null = New-Item -ItemType Directory -Force -Path $folder
 $earlier = $null
 if (Test-Path -LiteralPath $publication) { try { $earlier = [IO.File]::ReadAllText($publication) | ConvertFrom-Json -AsHashtable } catch { $earlier = $null } }
 $earlierPassed = $earlier -is [hashtable] -and $earlier['readback'] -ceq 'pass' -and $earlier['engine_sha256'] -ceq $record.engine_sha256 -and $earlier['base_sha256'] -ceq $record.base_sha256
+# A failing readback holds the hashes it found rather than the recorded ones, so only its tag ties it to this release.
+$earlierFailed = $earlier -is [hashtable] -and $earlier['readback'] -ceq 'fail' -and $earlier['tag'] -ceq $Tag
 $download = Join-Path $folder ('.readback-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $download
 # The download counts as unanswered until gh returns success, so a download that ends with a terminating error, as gh's does in a session
-# that sets $PSNativeCommandUseErrorActionPreference or when the author stops it, keeps a passing readback as a failed exit code does.
+# that sets $PSNativeCommandUseErrorActionPreference or when the author stops it, keeps an earlier readback as a failed exit code does.
 $outcome = [ordered]@{ tag = $Tag; readback = 'unanswered'; engine_sha256 = $null; base_sha256 = $null }
-# Set when this attempt leaves publication.json as it was: a failed download after a passing readback, or a local readback file it refuses.
-$keepEarlier = $earlierPassed
+# Set when this attempt leaves publication.json as it was: a failed download after a passing or failing readback, or a local readback file it refuses.
+$keepEarlier = $earlierPassed -or $earlierFailed
 # The error a download ended with, which the unanswered message names; stopping the script with Ctrl+C is not caught and ends it at once.
 $downloadError = $null
 try {
@@ -85,6 +88,7 @@ finally {
 if ($outcome.readback -ceq 'unanswered') {
     $cause = if ($null -ne $downloadError) { " The download ended with: $downloadError" } else { '' }
     if ($earlierPassed) { throw "The assets of $Tag could not be downloaded; kept the passing readback recorded earlier. Retry once GitHub answers.$cause" }
+    if ($earlierFailed) { throw "The assets of $Tag could not be downloaded; kept the failing readback recorded earlier, so the release stays recorded as failing its readback. Retry once GitHub answers.$cause" }
     throw "The assets of $Tag could not be downloaded; retry once GitHub answers.$cause"
 }
 "readback $($outcome.readback): engine $($outcome.engine_sha256), base $($outcome.base_sha256)"

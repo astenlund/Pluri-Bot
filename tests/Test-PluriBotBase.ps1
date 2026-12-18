@@ -1250,7 +1250,7 @@ try {
         & $refuses (& $check -Extra @() -Rules @(@{ match = $listing; exit = 1 })) "Pluri-Bot's release listing could not be read." 'an unreadable listing'
     }
 
-    Invoke-PluriBotCase 'publication publishes only a draft that passes the release checks and reads back through a scratch folder, keeping a passing readback over a failed retry' {
+    Invoke-PluriBotCase 'publication publishes only a draft that passes the release checks and reads back through a scratch folder, keeping a passing or failing readback over a failed retry' {
         # Each run is the author's publication step, first or retry, with the stub answering the record at the tag, whether the release is a
         # draft, the listing the release checks read and the release's files.
         $fixture = New-PluriBotReleaseToolsFixture -Name 'release-publication'
@@ -1330,6 +1330,17 @@ try {
         Assert-PluriBotEqual (& $outcomeOf $records) 'fail' 'A published file that differs was not recorded as a failed readback.'
         Assert-PluriBotEqual (& $readbackOf $records) '' 'A failed readback moved files into the readback folder.'
         Assert-PluriBotEqual (& $scratchOf $records) 0 'A failed readback left its scratch folder behind.'
+        # A later failed download keeps the failing readback with the hashes it found, so the evidence that the release is bad survives.
+        $failingRecord = [IO.File]::ReadAllText((Join-Path (& $folderOf $records) 'publication.json'))
+        $failedDownload = & $run $records @($record, (& $view $false), $readbackFails)
+        Assert-PluriBotTrue ($failedDownload.ExitCode -ne 0 -and $failedDownload.Text.Contains('kept the failing readback')) "A failed download after a failing readback did not say it kept it: $($failedDownload.Text)"
+        Assert-PluriBotEqual ([IO.File]::ReadAllText((Join-Path (& $folderOf $records) 'publication.json'))) $failingRecord 'A failed download replaced the failing readback.'
+        Assert-PluriBotEqual (& $scratchOf $records) 0 'A failed download after a failing readback left its scratch folder behind.'
+        # A later download that matches the record replaces the kept failing readback.
+        $passedLater = & $run $records @($record, (& $view $false), (& $readbackFiles $built))
+        Assert-PluriBotTrue ($passedLater.ExitCode -eq 0 -and $passedLater.Text.Contains('readback pass')) "A matching download after a failing readback did not pass: $($passedLater.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A matching download did not replace the failing readback.'
+        Assert-PluriBotEqual (& $readbackOf $records) $all 'A matching download after a failing readback did not keep the four verified files.'
     }
 }
 finally {
