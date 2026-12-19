@@ -8534,14 +8534,22 @@ function Complete-PluriBotAgentNotification {
 # Package launch: console input, menu, what's-changed box, arm state, explode and absorb
 # ------------------------------------------------------------------------------
 
-# The engine's release notes, which the what's-changed box shows when the engine changed; each mission adds its own from its PROJECT.json.
-$script:PluriBotReleaseNotes = @(
-    'A shared copy that this machine holds no release record for no longer keeps a copy from updating to a release with the same version pair. When the update fetches that release, this machine now records it, so the next launch takes the shared copy if it holds the release, and otherwise names the shared copy to move aside, after which the update proceeds. Before, every launch silently skipped the update.'
-    'An update no longer overwrites a .bkp file that Git tracks beside a copy that Git does not track. Such an update now leaves the .bkp alone, and an update that would keep an edited mission only in that .bkp is skipped with a message that says how to stop Git tracking it.'
-    'A launch that starts just as another launch updates the same copy now says that the file changed and that you should launch it again. Before, it stopped with a message about disagreeing versions.'
-    'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
-    'The engine now sees that Git tracks a copy, its backups and the game notes after you rename the file or its folder to another letter case outside Git. Before, an update could replace or back up such a copy as if Git did not track it, and a launch could refuse a trusted copy that arming had changed.'
-)
+# The engine's release notes by engine version, which the what's-changed box shows when the engine changed; each mission adds its own
+# from its PROJECT.json. Each engine version keeps its own entry, whether or not it was published, and a new engine version adds its entry
+# without changing the earlier ones, so an update that skips versions can show the notes of each one.
+$script:PluriBotReleaseNotesByVersion = [ordered]@{
+    2 = @(
+        'A copy whose mission is the same as the mission of the release it updates to now takes that release whole and is no longer marked as edited. Before, such a copy, for example a package first opened offline, kept its mission, was marked as edited and was offered nothing.'
+    )
+    3 = @(
+        'A shared copy that this machine holds no release record for no longer keeps a copy from updating to a release with the same version pair. When the update fetches that release, this machine now records it, so the next launch takes the shared copy if it holds the release, and otherwise names the shared copy to move aside, after which the update proceeds. Before, every launch silently skipped the update.'
+        'An update no longer overwrites a .bkp file that Git tracks beside a copy that Git does not track. Such an update now leaves the .bkp alone, and an update that would keep an edited mission only in that .bkp is skipped with a message that says how to stop Git tracking it.'
+        'A launch that starts just as another launch updates the same copy now says that the file changed and that you should launch it again. Before, it stopped with a message about disagreeing versions.'
+        'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
+        'The engine now sees that Git tracks a copy, its backups and the game notes after you rename the file or its folder to another letter case outside Git. Before, an update could replace or back up such a copy as if Git did not track it, and a launch could refuse a trusted copy that arming had changed.'
+        'When an update skips engine versions, the what''s-changed box now shows the release notes of each engine version since the one the copy ran before, each under its own version. Before, it showed only the notes of the newest engine.'
+    )
+}
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
 # Both console hosts deliver a dropped path with gaps under 10 ms; pasted text is discarded, since drop-onto-window absorb is deferred.
 $script:PluriBotQuietWindowMilliseconds = 120
@@ -9356,7 +9364,7 @@ function Write-PluriBotChangesBox {
             else { Write-PluriBotLine ('  Merging asks the AI host to combine your edit with the release''s mission. The mission your edit replaced is not available (' + $ancestor.Reason + '), so it compares only the two versions. You review the result before anything is written.') }
         }
         # The kept mission is the user's own, so only the engine's notes apply, and only when the engine changed.
-        Write-PluriBotReleaseNotes -Engine:$engineChanged
+        Write-PluriBotReleaseNotes -Engine:$engineChanged -FromVersion $update.FromVersion
 
         return
     }
@@ -9385,7 +9393,7 @@ function Write-PluriBotChangesBox {
         Write-PluriBotLine ('  A local mission edit was replaced. ' + $backupLine)
     }
     # Each half's notes describe its own changes, so a release that left a half unchanged does not repeat that half's notes.
-    Write-PluriBotReleaseNotes -Engine:$engineChanged -Mission $(if ($missionChanged) { $Identity } else { $null })
+    Write-PluriBotReleaseNotes -Engine:$engineChanged -FromVersion $update.FromVersion -Mission $(if ($missionChanged) { $Identity } else { $null })
 }
 
 function Get-PluriBotFileSha256 {
@@ -9405,14 +9413,30 @@ function Write-PluriBotEngineBackupLine {
     catch [IO.IOException], [UnauthorizedAccessException] { }
 }
 
-function Write-PluriBotReleaseNotes {
-    param([switch]$Engine, $Mission = $null)
+function Get-PluriBotEngineReleaseNotes {
+    param($FromVersion = $null)
 
-    # The engine's notes describe this engine and the mission's notes, from its PROJECT.json, the mission this copy holds.
+    # An update from an earlier engine version gets the notes of each version after it through this one, oldest first, and a new package
+    # or an engine change at the same version gets only this version's notes. The table is read by its entries, because an ordered
+    # dictionary reads an integer index as a position rather than as a key.
+    $current = [int]$script:PluriBotEngineVersion
+    $selected = @($script:PluriBotReleaseNotesByVersion.GetEnumerator() | Where-Object { [int]$_.Key -eq $current -or ($null -ne $FromVersion -and [int]$_.Key -gt [int]$FromVersion -and [int]$_.Key -lt $current) } | Sort-Object { [int]$_.Key })
+
+    return @($selected | ForEach-Object { [pscustomobject]@{ Version = [int]$_.Key; Notes = [string[]]@($_.Value) } })
+}
+
+function Write-PluriBotReleaseNotes {
+    param([switch]$Engine, $FromVersion = $null, $Mission = $null)
+
+    # The engine's notes describe this engine and the versions an update skipped, and the mission's notes, from its PROJECT.json, the
+    # mission this copy holds.
     $missionNotes = [string[]]@(if ($null -ne $Mission -and $null -ne $Mission.Project -and $null -ne $Mission.Project.PSObject.Properties['ReleaseNotes'] -and $null -ne $Mission.Project.ReleaseNotes) { $Mission.Project.ReleaseNotes })
-    if ($Engine -and $script:PluriBotReleaseNotes.Count -gt 0) {
-        Write-PluriBotLine ('  Release notes for engine version ' + $script:PluriBotEngineVersion + ':')
-        foreach ($note in $script:PluriBotReleaseNotes) { Write-PluriBotLine ('    - ' + $note) }
+    if ($Engine) {
+        foreach ($entry in (Get-PluriBotEngineReleaseNotes -FromVersion $FromVersion)) {
+            if ($entry.Notes.Count -eq 0) { continue }
+            Write-PluriBotLine ('  Release notes for engine version ' + $entry.Version + ':')
+            foreach ($note in $entry.Notes) { Write-PluriBotLine ('    - ' + $note) }
+        }
     }
     if ($missionNotes.Count -gt 0) {
         Write-PluriBotLine ('  Release notes for the ' + $Mission.MissionId + ' mission' + $(if ($null -ne $Mission.MissionVersion) { ', mission version ' + $Mission.MissionVersion } else { '' }) + ':')

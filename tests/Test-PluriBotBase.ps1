@@ -1151,6 +1151,68 @@ try {
         }
     }
 
+    Invoke-PluriBotCase 'what''s-changed box shows the engine notes of every version since the copy''s previous engine, oldest first, and only this version''s notes otherwise' {
+        $saved = @{ Console = $script:PluriBotConsole; Notes = (Get-Variable -Name PluriBotReleaseNotesByVersion -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
+        $current = [int]$script:CandidateVersion
+        $path = Join-Path $script:ScratchRoot 'changes-box\Pluri-Bot.cmd'
+        # The box reads only the engine headings and their notes here, so each version gets one known note, entered newest first so that
+        # the order the box shows comes from the box.
+        $headings = {
+            param($Record)
+
+            $state = [pscustomobject]@{ Empty = $false; Armed = $false; MissionEdited = $false; ReplacedMissionHash = $null; Update = $Record; Records = @() }
+            $identity = Get-PluriBotBootstrapIdentity -Bytes (Set-PluriBotPackageSections -Bytes $script:CandidateBytes -Bodies ([ordered]@{ STATE = (ConvertTo-PluriBotStateBody $state) })) -Strict
+            $script:PluriBotConsole = New-PluriBotSubstitutedConsole @()
+            Write-PluriBotChangesBox -Identity $identity -Path $path
+            $lines = @($script:PluriBotConsole.Output)
+            $versions = [Collections.Generic.List[string]]::new()
+            for ($index = 0; $index -lt $lines.Count; $index++) {
+                if ($lines[$index] -cmatch '\A  Release notes for engine version ([0-9]+):\z') {
+                    $version = $Matches[1]
+                    Assert-PluriBotEqual $lines[$index + 1] ('    - note of engine version ' + $version) "The heading of engine version $version is not followed by its note."
+                    $versions.Add($version)
+                }
+            }
+
+            return [string]::Join(',', $versions)
+        }
+        try {
+            $table = [ordered]@{}
+            # An ordered dictionary reads an integer index as a position, so the entries are added by key.
+            foreach ($version in ($current + 1)..1) { $table.Add($version, @('note of engine version ' + $version)) }
+            $script:PluriBotReleaseNotesByVersion = $table
+            $mission = $script:CandidateIdentity.MissionSha256
+            $fromFirst = New-PluriBotUpdateRecord -FromVersion 1 -FromMissionHash $mission -FromSha256 ('d' * 64)
+            Assert-PluriBotEqual (& $headings $fromFirst) ([string]::Join(',', 2..$current)) 'An update from engine version 1 did not show the notes of each later version through this one, oldest first.'
+            # A copy whose previous engine was a local one changes its engine at the same version, which the record of the engine backup shows.
+            $sameVersion = New-PluriBotUpdateRecord -FromVersion $current -FromMissionHash $mission -FromSha256 ('d' * 64)
+            $sameVersion.EngineBackupSha256 = 'e' * 64
+            Assert-PluriBotEqual (& $headings $sameVersion) ([string]$current) 'An engine change at the same version did not show only this version''s notes.'
+            $fromLater = New-PluriBotUpdateRecord -FromVersion ($current + 1) -FromMissionHash $mission -FromSha256 ('d' * 64)
+            Assert-PluriBotEqual (& $headings $fromLater) ([string]$current) 'An update from a later engine version did not show only this version''s notes.'
+            Assert-PluriBotEqual (& $headings $null) ([string]$current) 'A new package did not show only this version''s notes.'
+        }
+        finally { $script:PluriBotConsole = $saved.Console; $script:PluriBotReleaseNotesByVersion = $saved.Notes }
+    }
+
+    Invoke-PluriBotCase 'engine release notes hold this version and every published engine version from 2, and no version above this one' {
+        # An update can start from engine version 1 at the earliest, so the notes of version 1 are never shown.
+        $current = [int]$script:CandidateVersion
+        $table = Get-Variable -Name PluriBotReleaseNotesByVersion -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        Assert-PluriBotTrue ($table -is [Collections.Specialized.OrderedDictionary]) 'The engine holds no release notes by engine version.'
+        $versions = @($table.Keys | ForEach-Object { [int]$_ })
+        Assert-PluriBotTrue ($versions -contains $current) "The engine release notes hold no entry for engine version $current."
+        Assert-PluriBotTrue (@($versions | Where-Object { $_ -gt $current }).Count -eq 0) "The engine release notes hold an entry above engine version ${current}: $($versions -join ', ')."
+        $records = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\records\releases') -Filter 'v*.json' -File)
+        Assert-PluriBotTrue ($records.Count -gt 0) 'No release record was found.'
+        foreach ($file in $records) {
+            $record = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json
+            $outcomes = $record.PSObject.Properties['outcomes']
+            $published = $null -ne $outcomes -and $null -ne $outcomes.Value -and $null -ne $outcomes.Value.PSObject.Properties['publication'] -and $outcomes.Value.publication -ceq 'pass'
+            if ($published -and [int]$record.engine_version -ge 2) { Assert-PluriBotTrue ($versions -contains [int]$record.engine_version) "The engine release notes hold no entry for published engine version $($record.engine_version)." }
+        }
+    }
+
     Invoke-PluriBotCase 'a launch whose copy no longer carries the running engine refuses and says to launch again' {
         $saved = @{ Engine = (Get-Variable -Name PluriBotExecutingEngineSha256 -Scope Script -ValueOnly -ErrorAction SilentlyContinue); FileName = $script:PluriBotSelfFileName }
         try {
