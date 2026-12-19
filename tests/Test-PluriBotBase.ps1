@@ -501,10 +501,13 @@ function New-PluriBotHelloPackageBytes {
 }
 
 function New-PluriBotDlssPackageBytes {
-    param([int]$MissionVersion = 1, [switch]$Unmarked)
+    param([int]$MissionVersion = 1, [switch]$Unmarked, [string]$MissionNote)
 
-    # The base's engine carrying the fixture mission that declares dlss5, at the given mission version.
-    $files = [ordered]@{ 'MISSION.md' = [IO.File]::ReadAllBytes((Join-Path $script:DlssFixturePath 'MISSION.md')) }
+    # The base's engine carrying the fixture mission that declares dlss5, at the given mission version. A mission note appends a line to
+    # MISSION.md, which gives a package other published bytes at the same pair whether or not the base carries a build mark.
+    $mission = [IO.File]::ReadAllBytes((Join-Path $script:DlssFixturePath 'MISSION.md'))
+    if ($MissionNote) { $mission = [byte[]]($mission + [Text.Encoding]::ASCII.GetBytes($MissionNote + [char]13 + [char]10)) }
+    $files = [ordered]@{ 'MISSION.md' = $mission }
     $project = [IO.File]::ReadAllText((Join-Path $script:DlssFixturePath 'PROJECT.json')) | ConvertFrom-Json -AsHashtable
     $project['mission_version'] = $MissionVersion
     $files['PROJECT.json'] = [Text.Encoding]::ASCII.GetBytes(($project | ConvertTo-Json -Compress -Depth 8) + [char]13 + [char]10)
@@ -974,8 +977,9 @@ try {
         $current = [pscustomobject]@{ Engine = $copy.Version; Release = 'none'; PublishedSha256 = $copy.PublishedSha256; Unedited = $null -ne $copy.State -and -not $copy.State.MissionEdited }
         $slots = [ordered]@{
             release = $release
-            other = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 2) -Strict
+            other = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion 2 -Unmarked -MissionNote 'Another edition.') -Strict
         }
+        Assert-PluriBotTrue ($slots.other.PublishedSha256 -cne $release.PublishedSha256) 'The shared copy with other bytes has the release''s published form.'
         foreach ($name in $slots.Keys) {
             $slot = $slots[$name]
             $trust = (New-PluriBotTrustFixture -Engine $engine).Trust
