@@ -1249,6 +1249,74 @@ try {
         Assert-PluriBotTrue ((Get-Content -LiteralPath $output -Raw).Contains('stub ran with base.cmd')) 'The wrapper did not write the suite''s output to its output file.'
     }
 
+    Invoke-PluriBotCase 'privacy sweep reports an engine version that the swept commit declares without a recorded publication, and passes on its exit code' {
+        $root = Join-Path $script:ScratchRoot 'sweep-engine-notice'
+        $null = New-Item -ItemType Directory -Force (Join-Path $root 'engine'), (Join-Path $root 'records\releases')
+        $terms = Join-Path $script:ScratchRoot 'sweep-engine-notice-terms.txt'
+        [IO.File]::WriteAllText($terms, "zzfixturetermzz`r`n", [Text.UTF8Encoding]::new($false))
+        $null = & git -C $root init -q
+        # Each state is committed without running hooks, as the release tool fixtures are, and the commit is returned.
+        $commit = {
+            # The wrapper stays untyped, because a [string] parameter would turn the null that removes it into an empty file.
+            param($Wrapper, [hashtable]$Records)
+
+            $wrapperPath = Join-Path $root 'engine\wrapper.cmd'
+            if ($null -eq $Wrapper) { Remove-Item -LiteralPath $wrapperPath -Force -ErrorAction SilentlyContinue }
+            else { [IO.File]::WriteAllText($wrapperPath, $Wrapper, [Text.UTF8Encoding]::new($false)) }
+            Get-ChildItem -LiteralPath (Join-Path $root 'records\releases') -File | Remove-Item -Force
+            foreach ($name in $Records.Keys) { [IO.File]::WriteAllText((Join-Path $root ('records\releases\' + $name)), $Records[$name], [Text.UTF8Encoding]::new($false)) }
+            $null = & git -C $root add -A
+            $tree = (& git -C $root write-tree | Out-String).Trim()
+            $parent = @(& git -C $root rev-parse -q --verify HEAD 2>$null)
+            $arguments = @('commit-tree', $tree, '-m', 'fixture') + $(if ($parent.Count -gt 0) { @('-p', $parent[0]) } else { @() })
+            $sha = (& git -C $root -c user.name=fixture -c user.email=fixture@example.invalid @arguments | Out-String).Trim()
+            $null = & git -C $root update-ref HEAD $sha
+
+            return $sha
+        }
+        $sweep = {
+            param([string[]]$Arguments)
+
+            $output = @(& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\tools\Invoke-PrivacySweep.ps1') -TermsPath $terms -Root $root @Arguments 2>&1 | ForEach-Object { [string]$_ })
+
+            return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = ($output -join "`n") }
+        }
+        $wrapper = { param([int]$Version) "@echo off`r`nrem PLURI_BOT_ENGINE_VERSION=$Version`r`n" }
+        $record = { param([int]$Version, [string]$Outcomes) "{`"schema`":1,`"tag`":`"v$Version`",`"engine_version`":$Version,`"outcomes`":$Outcomes}`r`n" }
+        $notice = 'publication of engine version'
+        $published = & $commit (& $wrapper 2) @{ 'v1.json' = (& $record 1 '{"publication":"pass","readback":"pass"}'); 'v2.json' = (& $record 2 '{"publication":"pass","readback":"pass"}') }
+        $unpublished = & $commit (& $wrapper 3) @{ 'v1.json' = (& $record 1 '{"publication":"pass"}'); 'v2.json' = (& $record 2 '{"publication":"pass"}') }
+        $withoutKey = & $commit (& $wrapper 3) @{ 'v2.json' = (& $record 2 '{"publication":"pass"}'); 'v3.json' = (& $record 3 '{"review":"pass"}') }
+        # Each state the notice cannot read gets the could-not-check notice with its own reason.
+        $unreadable = [ordered]@{
+            'a wrapper without a declaration' = @((& $commit "@echo off`r`n" @{ 'v2.json' = (& $record 2 '{"publication":"pass"}') }), 'declares no engine version')
+            'a record that is not JSON' = @((& $commit (& $wrapper 3) @{ 'v2.json' = "{`"schema`":1,`r`n" }), 'Conversion from JSON failed')
+            'a published record without an engine version' = @((& $commit (& $wrapper 3) @{ 'v2.json' = "{`"schema`":1,`"tag`":`"v2`",`"outcomes`":{`"publication`":`"pass`"}}`r`n" }), 'names no engine version')
+        }
+        $noDeclaration = & $commit $null @{ 'v2.json' = (& $record 2 '{"publication":"pass"}') }
+        $result = & $sweep @('-Revision', $published)
+        Assert-PluriBotTrue ($result.ExitCode -eq 0 -and -not $result.Text.Contains($notice) -and -not $result.Text.Contains('could not check')) "A published engine version was reported: $($result.Text)"
+        $result = & $sweep @('-Revision', $unpublished)
+        Assert-PluriBotTrue ($result.ExitCode -eq 0 -and $result.Text.Contains($notice + ' 3')) "An engine version above every published one was not reported, or changed the exit code: $($result.Text)"
+        $result = & $sweep @('-Revision', $withoutKey)
+        Assert-PluriBotTrue ($result.ExitCode -eq 0 -and $result.Text.Contains($notice + ' 3')) "An engine version whose record holds no publication outcome was not reported: $($result.Text)"
+        # A range reads its end, and so does a push of no new commits, whose range is empty.
+        $result = & $sweep @('-Range', ($published + '..' + $withoutKey))
+        Assert-PluriBotTrue ($result.ExitCode -eq 0 -and $result.Text.Contains($notice + ' 3')) "A range did not read the commit at its end: $($result.Text)"
+        # The range is empty, because its end is an ancestor of its start, and its start and HEAD declare no engine version, so only a
+        # read of its end prints the notice.
+        $result = & $sweep @('-Range', ($noDeclaration + '..' + $unpublished))
+        Assert-PluriBotTrue ($result.ExitCode -eq 0 -and $result.Text.Contains('swept 0 items') -and $result.Text.Contains($notice + ' 3, which ' + $unpublished + ' declares') -and -not $result.Text.Contains('could not check')) "An empty range did not read the commit its end names: $($result.Text)"
+        foreach ($state in $unreadable.Keys) {
+            $result = & $sweep @('-Revision', $unreadable[$state][0])
+            Assert-PluriBotTrue ($result.ExitCode -eq 0 -and $result.Text.Contains('could not check') -and $result.Text.Contains($unreadable[$state][1]) -and -not $result.Text.Contains($notice)) "A commit with $state was not reported as unchecked for its own reason, or changed the exit code: $($result.Text)"
+        }
+        # Without -Revision or -Range, the sweep reads HEAD, which declares no engine version.
+        $result = & $sweep @()
+        Assert-PluriBotTrue ($result.ExitCode -eq 0 -and $result.Text.Contains('could not check') -and -not $result.Text.Contains($notice)) "A commit without an engine declaration was not reported as unchecked: $($result.Text)"
+        Assert-PluriBotEqual (& git -C $root rev-parse HEAD | Out-String).Trim() $noDeclaration 'The fixture HEAD is not the commit without an engine declaration.'
+    }
+
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
         # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'

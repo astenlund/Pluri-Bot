@@ -13,7 +13,8 @@ $ErrorActionPreference = 'Stop'
 # holds them; with -Range (such as origin/main..HEAD, or HEAD for a first push), every commit in the range: its message and each file it adds
 # or changes, as that commit holds it, so text added in one unpushed commit and removed in a later one is still found. Lines naming a file in
 # -Root's .privacy-exempt (path, then a tab and the reason) are reported as exempt, for content already public in published form. Any other
-# hit fails the sweep, and so does any read that fails.
+# hit fails the sweep, and so does any read that fails. After the sweep, it prints a notice when the swept commit declares an engine
+# version whose publication no release record shows, and that notice never changes the exit code.
 $Root = [IO.Path]::GetFullPath($Root)
 if ($Revision.Length -gt 0 -and $Range.Length -gt 0) { throw 'Give -Revision or -Range, not both.' }
 if (-not (Test-Path -LiteralPath $TermsPath -PathType Leaf)) { throw "The sweep terms are missing: $TermsPath. The sweep cannot run without them." }
@@ -39,7 +40,9 @@ if (Test-Path -LiteralPath $exemptPath) {
 
 function Read-GitText([string[]]$Arguments) {
     $output = @(& git -C $Root @Arguments)
-    if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed, so the sweep did not cover it." }
+    # The message names only the failed command: a failed read of a swept item stops the sweep with it, and the publication notice
+    # explains a failed read of its own.
+    if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed." }
 
     return $output -join "`n"
 }
@@ -56,6 +59,36 @@ function Test-FixtureAddress([Text.RegularExpressions.Match]$Match, [string]$Tex
     }
 
     return $Match.Index -ge 3 -and $Text.Substring($Match.Index - 3, 3) -ceq '://'
+}
+
+# A reminder that never changes the exit code: it names the engine version that the swept commit declares in engine/wrapper.cmd when no
+# release record in records/releases shows that version or a later one as published. The swept commit is the end of -Range, which for a
+# push of no new commits is the commit that the pushed ref names, or else -Revision, or else HEAD. A record counts as published only when
+# its outcomes.publication is pass, because the author commits a release's record before tagging it and records the publication outcome
+# only after publishing. A commit that the sweep cannot read this from gets a notice that says so.
+function Get-EnginePublicationNotice {
+    $revision = if ($Range.Length -gt 0) { $Range.Substring($Range.LastIndexOf('..') + $(if ($Range.Contains('..')) { 2 } else { 1 })) } else { $Revision }
+    if ($revision.Length -eq 0) { $revision = 'HEAD' }
+    try {
+        if ((Read-GitText @('ls-tree', '--name-only', $revision, 'engine/wrapper.cmd')).Trim().Length -eq 0) { throw 'it holds no engine/wrapper.cmd.' }
+        $declaration = [regex]::Match((Read-GitText @('show', ($revision + ':engine/wrapper.cmd'))), '(?m)^rem PLURI_BOT_ENGINE_VERSION=([1-9][0-9]{0,8})\r?$')
+        if (-not $declaration.Success) { throw 'its engine/wrapper.cmd declares no engine version.' }
+        $declared = [int]$declaration.Groups[1].Value
+        $published = [Collections.Generic.List[int]]::new()
+        foreach ($name in @((Read-GitText @('ls-tree', '--name-only', $revision, 'records/releases/')).Split("`n", [StringSplitOptions]::RemoveEmptyEntries))) {
+            if ($name -cnotmatch '\Arecords/releases/v[1-9][0-9]*\.json\z') { continue }
+            $record = Read-GitText @('show', ($revision + ':' + $name)) | ConvertFrom-Json
+            $outcomes = $record.PSObject.Properties['outcomes']
+            if ($null -eq $outcomes -or $null -eq $outcomes.Value -or $null -eq $outcomes.Value.PSObject.Properties['publication'] -or $outcomes.Value.publication -cne 'pass') { continue }
+            $version = 0
+            if ($null -eq $record.PSObject.Properties['engine_version'] -or -not [int]::TryParse([string]$record.engine_version, [ref]$version)) { throw "$name names no engine version." }
+            $published.Add($version)
+        }
+    }
+    catch { return "Notice: the sweep could not check whether the engine version that $revision declares is published, because $($_.Exception.Message)" }
+    if ($published.Count -eq 0 -or $declared -gt ($published | Measure-Object -Maximum).Maximum) {
+        return "Notice: the publication of engine version $declared, which $revision declares, is not recorded in records/releases yet. This notice does not stop a push."
+    }
 }
 
 # Each item is a label, the file path that .privacy-exempt keys on (empty for a commit message), and a block that reads its text.
@@ -95,4 +128,5 @@ foreach ($item in $items) {
     }
 }
 "swept $($items.Count) items: $hits hits, $exemptHits exempt"
+Get-EnginePublicationNotice
 if ($hits -gt 0) { exit 1 }
