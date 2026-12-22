@@ -218,6 +218,7 @@ try {
     Invoke-PluriBotCase 'package a hello-world base and a DLSS package sharing a pair launch in either order on a fresh store' {
         $dlss = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion $script:CandidateIdentity.MissionVersion -Unmarked) -Strict
         Assert-PluriBotTrue ($dlss.Version -eq $script:CandidateIdentity.Version -and $dlss.MissionVersion -eq $script:CandidateIdentity.MissionVersion) 'The DLSS package does not share the base''s pair.'
+        $pair = Get-PluriBotPairKey $dlss
         foreach ($order in @('hello-first', 'dlss-first')) {
             $hello = New-PluriBotIsolatedLaunchFixture -Name ('shared-pair-' + $order + '-hello')
             $game = New-PluriBotIsolatedLaunchFixture -Name ('shared-pair-' + $order + '-dlss')
@@ -225,18 +226,44 @@ try {
             [IO.File]::WriteAllBytes($game.Updater, $dlss.Bytes)
             $game.LocalAppData = $hello.LocalAppData
             $game.MachineDirectory = $hello.MachineDirectory
-            $copies = if ($order -ceq 'hello-first') { @($hello, $game) } else { @($game, $hello) }
+            # The copies launched before any release is recorded, in order, each with the mission it must keep.
+            $early = @([pscustomobject]@{ Copy = $game; Mission = 'dlss5' })
+            if ($order -ceq 'hello-first') { $early = @([pscustomobject]@{ Copy = $hello; Mission = 'hello-world' }) + $early }
 
-            $unanswered = Invoke-PluriBotIsolatedLaunch -Fixture $copies[0] -Arguments @('--internal-status')
+            $unanswered = Invoke-PluriBotIsolatedLaunch -Fixture $early[0].Copy -Arguments @('--internal-status')
             Assert-PluriBotTrue ($unanswered.ExitCode -eq 4 -and $unanswered.StandardError.Contains('Trusting this package''s engine was declined')) "The first launch did not reach the engine trust question ($order): $($unanswered.StandardError)"
-            Approve-PluriBotFixtureEngine $copies[0]
-            $expected = if ($order -ceq 'hello-first') { @('hello-world', 'dlss5') } else { @('dlss5', 'hello-world') }
-            for ($index = 0; $index -lt $copies.Count; $index++) {
-                Assert-PluriBotEqual (Get-PluriBotLaunchStatus $copies[$index]).mission_id $expected[$index] "The launch did not keep its mission ($order)."
+            Approve-PluriBotFixtureEngine $early[0].Copy
+            foreach ($launch in $early) {
+                Assert-PluriBotEqual (Get-PluriBotLaunchStatus $launch.Copy).mission_id $launch.Mission "The launch did not keep its mission ($order)."
                 Invoke-PluriBotWithLocalAppData -Path $hello.LocalAppData -Action {
                     $trust = (Read-PluriBotTrustState).Trust
                     Assert-PluriBotTrue ($trust.Releases.Count -eq 0 -and $trust.EngineEntries[[int]$script:CandidateVersion] -ceq $script:CandidateIdentity.EngineSha256) "The launch recorded a release or lost the shared engine record ($order)."
                 }
+            }
+            # The DLSS copy's worker fetches the latest release and records it, since the copy holds that release's bytes.
+            $responses = Join-Path $hello.Root 'responses'
+            Write-PluriBotRecordedRelease -Folder $responses -Package $dlss.Bytes
+            Invoke-PluriBotWithLocalAppData -Path $hello.LocalAppData -Action {
+                Invoke-PluriBotWithRecordedResponses -RecordedResponsesFolder $responses -Action {
+                    $staging = Invoke-PluriBotRemoteStaging -Remote (Get-PluriBotRemoteCandidate) -Current ([pscustomobject]@{ Engine = $dlss.Version; Release = 'none'; PublishedSha256 = $dlss.PublishedSha256; Unedited = $true })
+                    Assert-PluriBotEqual $staging.State 'no-update' "The worker's fetch did not find the DLSS copy current ($order)."
+                }
+                Assert-PluriBotEqual (Read-PluriBotTrustState).Trust.Releases[$pair] $dlss.PublishedSha256 "The worker's fetch did not record the release of the shared pair ($order)."
+            }
+            # The base launches and runs beside the DLSS release record of its own pair, as itself, and leaves the record alone.
+            $base = [IO.File]::ReadAllBytes($hello.Updater)
+            $status = Get-PluriBotLaunchStatus $hello
+            Assert-PluriBotTrue ($status.mission_id -ceq 'hello-world' -and $status.version -eq $script:CandidateIdentity.Version) "The base did not launch as itself beside the DLSS release of its pair ($order)."
+            Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($hello.Updater)) -Right $base) "The base's launch beside the DLSS release of its pair changed its file ($order)."
+            Assert-PluriBotEqual (Invoke-PluriBotIsolatedLaunch -Fixture $hello -Arguments @('--internal-accept', $status.expect)).ExitCode 0 "The base's new-package box could not be accepted ($order)."
+            $run = Invoke-PluriBotIsolatedLaunch -Fixture $hello -Arguments @('--internal-execute', (Get-PluriBotLaunchStatus $hello).expect)
+            Assert-PluriBotEqual $run.ExitCode 0 "The base did not run beside the DLSS release of its pair ($order): $($run.StandardOutput) $($run.StandardError)"
+            $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($hello.Updater)) -Strict
+            Assert-PluriBotTrue ($after.MissionSha256 -ceq $script:CandidateIdentity.MissionSha256 -and $after.EngineSha256 -ceq $script:CandidateIdentity.EngineSha256 -and -not $after.State.MissionEdited) "The base's run beside the DLSS release of its pair changed its engine or mission ($order)."
+            Invoke-PluriBotWithLocalAppData -Path $hello.LocalAppData -Action {
+                $trust = (Read-PluriBotTrustState).Trust
+                Assert-PluriBotTrue ($trust.Releases.Count -eq 1 -and $trust.Releases[$pair] -ceq $dlss.PublishedSha256) "The base's launches changed the DLSS release record ($order)."
+                Assert-PluriBotTrue $trust.MissionEngines['hello-world'].Contains([int]$script:CandidateVersion) "The base's engine history lost its version ($order)."
             }
         }
     }
