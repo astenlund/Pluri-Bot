@@ -164,9 +164,10 @@ Evolve DLSS5-ADDER into a general menu-driven bootstrap that packages a shared e
 
 ### [Engine cases in Pluri-Bot](features/engine-cases-in-pluri-bot.md)
 
-Move the release suite's engine cases, the ones that test engine behavior on any mission rather than the DLSS mission's own prompt and stores, from DLSS5-Bot into Pluri-Bot with the shared test harness, so Pluri-Bot owns the harness and the copy of its helpers in `tests/Test-PluriBotBase.ps1` ends.
+Move the release suite's engine cases, the ones that would still hold with a small fixture mission in place of the DLSS mission, from DLSS5-Bot into Pluri-Bot with the shared test harness. Pluri-Bot's part is done: Pluri-Bot owns the harness and runs the cases in its release suite. DLSS5-Bot's part remains: DLSS5-Bot still holds and runs its own copies of the moved cases and of their helpers.
 
 **Requires:** none.
+**External:** DLSS5-Bot removing the moved cases and vendoring the harness.
 
 ## Execution modes
 
