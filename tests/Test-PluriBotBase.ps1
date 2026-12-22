@@ -268,23 +268,36 @@ try {
         }
     }
 
-    Invoke-PluriBotCase 'package a hello-world launch beside a newer DLSS release leaves its mission and the shared AppData copy unchanged' {
-        $fixture = New-PluriBotIsolatedLaunchFixture -Name 'base-beside-dlss' -StubBody @('exit /b 0')
-        $newer = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotDlssPackageBytes -MissionVersion ([int]$script:CandidateIdentity.MissionVersion + 1) -Unmarked) -Strict
-        $slot = Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'
-        [IO.File]::WriteAllBytes($slot, $newer.Bytes)
-        Write-PluriBotMachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Whole @{ (Get-PluriBotPairKey $newer) = $newer.Sha256 } -Engine @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 } -History @{ 'hello-world' = @([int]$script:CandidateVersion); 'dlss5' = @([int]$script:CandidateVersion) }
-        # A status launch and a run of the base, each through its own startup.
-        $status = Get-PluriBotLaunchStatus $fixture
-        Assert-PluriBotEqual (Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 'The base''s new-package box could not be accepted.'
-        $base = [IO.File]::ReadAllBytes($fixture.Updater)
-        $run = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', (Get-PluriBotLaunchStatus $fixture).expect)
-        Assert-PluriBotEqual $run.ExitCode 0 "The base did not run beside a newer DLSS release: $($run.StandardOutput) $($run.StandardError)"
-        $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
-        Assert-PluriBotTrue ($after.MissionId -ceq 'hello-world' -and $after.MissionSha256 -ceq (Get-PluriBotBootstrapIdentity -Bytes $base).MissionSha256) "The base's launches changed its mission: $($run.StandardOutput)"
-        Assert-PluriBotTrue ([Linq.Enumerable]::SequenceEqual[byte]([byte[]][IO.File]::ReadAllBytes($slot), [byte[]]$newer.Bytes)) 'The base''s launches changed the shared AppData copy.'
+    Invoke-PluriBotCase 'package a hello-world launch beside a newer DLSS release leaves its engine, its mission and the shared AppData copy unchanged' {
+        $nextEngine = [int]$script:CandidateVersion + 1
+        $releases = [ordered]@{
+            mission = New-PluriBotDlssPackageBytes -MissionVersion ([int]$script:CandidateIdentity.MissionVersion + 1) -Unmarked
+            engine = New-PluriBotDlssPackageBytes -MissionVersion ([int]$script:CandidateIdentity.MissionVersion) -EngineVersion $nextEngine -Unmarked
+        }
+        foreach ($half in $releases.Keys) {
+            $fixture = New-PluriBotIsolatedLaunchFixture -Name "base-beside-newer-$half" -StubBody @('exit /b 0')
+            $newer = Get-PluriBotBootstrapIdentity -Bytes $releases[$half] -Strict
+            Assert-PluriBotTrue (($newer.Version -eq $nextEngine) -eq ($half -ceq 'engine') -and ($newer.EngineSha256 -cne $script:CandidateIdentity.EngineSha256) -eq ($half -ceq 'engine')) "The DLSS release does not have the engine this round needs ($half)."
+            $slot = Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'
+            [IO.File]::WriteAllBytes($slot, $newer.Bytes)
+            $engines = @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 }
+            $engines[[int]$newer.Version] = $newer.EngineSha256
+            Write-PluriBotMachineTrustFixture -MachineDirectory $fixture.MachineDirectory -Whole @{ (Get-PluriBotPairKey $newer) = $newer.Sha256 } -Engine $engines -History @{ 'hello-world' = @([int]$script:CandidateVersion); 'dlss5' = @([int]$newer.Version) }
+            $assertKept = {
+                param([string]$Launch)
+                $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+                Assert-PluriBotTrue ($after.Version -eq $script:CandidateVersion -and $after.EngineSha256 -ceq $script:CandidateIdentity.EngineSha256) "$Launch beside a DLSS release with a newer $half changed the base's engine."
+                Assert-PluriBotTrue ($after.MissionId -ceq 'hello-world' -and $after.MissionSha256 -ceq $script:CandidateIdentity.MissionSha256) "$Launch beside a DLSS release with a newer $half changed the base's mission."
+                Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($slot)) -Right ([byte[]]$newer.Bytes)) "$Launch beside a DLSS release with a newer $half changed the shared AppData copy."
+            }
+            $status = Get-PluriBotLaunchStatus $fixture
+            & $assertKept 'A status launch'
+            Assert-PluriBotEqual (Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-accept', $status.expect)).ExitCode 0 "The base's new-package box could not be accepted ($half)."
+            $run = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @('--internal-execute', (Get-PluriBotLaunchStatus $fixture).expect)
+            Assert-PluriBotEqual $run.ExitCode 0 "The base did not run beside a DLSS release with a newer ${half}: $($run.StandardOutput) $($run.StandardError)"
+            & $assertKept 'A run'
+        }
     }
-
     Invoke-PluriBotCase 'package an older unrecorded DLSS engine is admitted after a newer hello-world engine' {
         $hello = New-PluriBotIsolatedLaunchFixture -Name 'newer-hello-first'
         $game = New-PluriBotIsolatedLaunchFixture -Name 'older-dlss-second'
