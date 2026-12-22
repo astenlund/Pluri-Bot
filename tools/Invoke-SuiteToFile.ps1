@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$UpdaterPath,
     [Parameter(Mandatory=$true)][string]$OutputPath,
-    [string]$Suite = (Join-Path $PSScriptRoot '..\tests\Test-PluriBotBase.ps1')
+    [string]$Suite = (Join-Path $PSScriptRoot '..\tests\Test-PluriBotSuite.ps1')
 )
 
 # A prompt for input fails instead of waiting forever on the hidden desktop. When the output file cannot be opened,

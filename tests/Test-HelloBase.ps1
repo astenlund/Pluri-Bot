@@ -14,8 +14,9 @@ New-Item -ItemType Directory -Force (Join-Path $store 'Pluri-Bot'), $folder | Ou
 Copy-Item -LiteralPath $Base -Destination $package
 
 function Invoke-Launch([string[]]$Arguments) {
-    $info = [Diagnostics.ProcessStartInfo]::new('cmd.exe')
-    foreach ($argument in @('/d', '/c', $package) + $Arguments) { $info.ArgumentList.Add($argument) }
+    # cmd /s /c strips only the outer pair of quotes, so the package path and each argument keep their own.
+    $words = foreach ($word in @($package) + $Arguments) { '"' + $word + '"' }
+    $info = [Diagnostics.ProcessStartInfo]::new('cmd.exe', ('/d /s /c "' + ($words -join ' ') + '"'))
     $info.WorkingDirectory = $folder
     $info.UseShellExecute = $false
     # No console window: the package and the test it starts share this hidden console instead of opening one on the user's screen.
