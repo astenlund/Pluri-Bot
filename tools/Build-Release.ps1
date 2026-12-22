@@ -5,14 +5,15 @@ $ErrorActionPreference = 'Stop'
 # Builds a Pluri-Bot release's files: the engine file, joined from the wrapper and payload.ps1, and the hello-world base, which the engine
 # file's own assembly builds with the hello-world mission, each with a .sha256 file. With -ReleaseCandidate the base is the release kind, and
 # the build is refused unless HEAD is that commit and the sources are clean; without it the base is the dev kind and carries the engine mark.
-# Joining and assembly read the working tree, untracked and ignored files included, so build-record.json says whether the engine source, the
-# mission folder and the build scripts matched HEAD.
+# Joining and assembly read the working tree, untracked and ignored files included, and so does the release suite that then tests the base.
+# The suite also reads the release records. So build-record.json says whether the engine source, the mission folder, the tools, the tests
+# and the release records matched HEAD.
 # The build refuses a base whose parsed project lacks approval mode default or declares a target, before it writes a .sha256 file or the record.
 # It also refuses, at the same point, unless every file of missions/hello-world/ and the assembled base hold only ASCII bytes.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $commit = (& git -C $repository rev-parse HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[0-9a-f]{40}$') { throw "Git cannot read the HEAD of $repository" }
-$sourceStatus = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- engine missions/hello-world tools)
+$sourceStatus = @(& git -C $repository status --porcelain --untracked-files=all --ignored -- engine missions/hello-world tools tests records/releases)
 if ($LASTEXITCODE -ne 0) { throw "Git cannot read the status of $repository" }
 $sourceClean = $sourceStatus.Count -eq 0
 $kind = 'dev'

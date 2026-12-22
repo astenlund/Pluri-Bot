@@ -796,15 +796,18 @@ try {
         $folder = Join-Path $script:ScratchRoot 'suite-wrapper'
         $null = New-Item -ItemType Directory -Force $folder
         $stub = Join-Path $folder 'Stub-Suite.ps1'
-        [IO.File]::WriteAllText($stub, "param([string]`$UpdaterPath)`r`n""stub ran with `$UpdaterPath""`r`nexit 3`r`n")
+        $started = Join-Path $folder 'started.txt'
+        [IO.File]::WriteAllText($stub, "param([string]`$UpdaterPath)`r`n[IO.File]::WriteAllText((Join-Path `$PSScriptRoot 'started.txt'), '')`r`n""stub ran with `$UpdaterPath""`r`nexit 3`r`n")
         $wrapper = Join-Path $PSScriptRoot '..\tools\Invoke-SuiteToFile.ps1'
         $missing = Join-Path $folder 'missing\output.txt'
         $null = & pwsh -NoProfile -File $wrapper -UpdaterPath 'base.cmd' -OutputPath $missing -Suite $stub 2>&1
-        Assert-PluriBotTrue ($LASTEXITCODE -ne 0) "The wrapper exited $LASTEXITCODE although it could not open $missing."
+        Assert-PluriBotEqual $LASTEXITCODE 1 "The wrapper did not exit with its own code although it could not open $missing."
+        Assert-PluriBotTrue (-not (Test-Path -LiteralPath $started)) 'The wrapper started the suite although it could not open the output file.'
         Assert-PluriBotTrue (-not (Test-Path -LiteralPath $missing)) 'The wrapper wrote an output file into a folder that does not exist.'
         $output = Join-Path $folder 'output.txt'
         $null = & pwsh -NoProfile -File $wrapper -UpdaterPath 'base.cmd' -OutputPath $output -Suite $stub 2>&1
         Assert-PluriBotEqual $LASTEXITCODE 3 'The wrapper did not pass on the suite''s exit code.'
+        Assert-PluriBotTrue (Test-Path -LiteralPath $started) 'The stub suite left no sign that it started.'
         Assert-PluriBotTrue ((Get-Content -LiteralPath $output -Raw).Contains('stub ran with base.cmd')) 'The wrapper did not write the suite''s output to its output file.'
     }
 
@@ -920,9 +923,12 @@ try {
     }
 
     Invoke-PluriBotCase 'build release refuses a release candidate its tree does not hold, before writing anything' {
-        # A throwaway repository holding the build script and an engine folder; every refusal comes before the engine is joined.
+        # A throwaway repository holding the build script, an engine folder, a case file and a release record; every refusal comes before the
+        # engine is joined.
         $tree = Join-Path $script:ScratchRoot 'release-candidate-tree'
-        $null = New-Item -ItemType Directory -Force (Join-Path $tree 'tools'), (Join-Path $tree 'engine')
+        $null = New-Item -ItemType Directory -Force (Join-Path $tree 'tools'), (Join-Path $tree 'engine'), (Join-Path $tree 'tests'), (Join-Path $tree 'records\releases')
+        [IO.File]::WriteAllText((Join-Path $tree 'tests\cases.txt'), "one`r`n")
+        [IO.File]::WriteAllText((Join-Path $tree 'records\releases\v1.json'), "{}`r`n")
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -Destination (Join-Path $tree 'tools')
         [IO.File]::WriteAllText((Join-Path $tree '.gitignore'), "*.ignored`r`n")
         [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "one`r`n")
@@ -948,7 +954,9 @@ try {
             'a candidate that names no commit' = @({ }, 'no-such-commit', 'does not name a commit')
             'a candidate other than HEAD' = @({ }, $first, 'the sources are clean.')
             'a changed engine file' = @({ [IO.File]::WriteAllText((Join-Path $tree 'engine\source.txt'), "changed`r`n") }, 'HEAD', 'the sources are dirty')
-            'an ignored file in the engine folder' = @({ & $git @('checkout', '--quiet', '--', 'engine'); [IO.File]::WriteAllText((Join-Path $tree 'engine\scratch.ignored'), "x`r`n") }, 'HEAD', 'the sources are dirty')
+            'a missing case file' = @({ & $git @('checkout', '--quiet', '--', 'engine'); Remove-Item -LiteralPath (Join-Path $tree 'tests\cases.txt') }, 'HEAD', 'the sources are dirty')
+            'a missing release record' = @({ & $git @('checkout', '--quiet', '--', 'tests'); Remove-Item -LiteralPath (Join-Path $tree 'records\releases\v1.json') }, 'HEAD', 'the sources are dirty')
+            'an ignored file in the engine folder' = @({ & $git @('checkout', '--quiet', '--', 'records'); [IO.File]::WriteAllText((Join-Path $tree 'engine\scratch.ignored'), "x`r`n") }, 'HEAD', 'the sources are dirty')
         }
         foreach ($name in $cases.Keys) {
             $null = & $cases[$name][0]
