@@ -18,6 +18,7 @@ Automate the engine release procedure in a GitHub Actions workflow, so that a re
 
 ## Open questions
 
+- Whether the hosted runner can run today's release suite. The spike of 2026-12-14 ran the suite before the engine cases moved into it. The suite now takes much longer, and it needs the machine conditions that the test step of the release procedure in `AGENTS.md` lists. A run on the chosen runner has to show that the runner meets those conditions and that the suite finishes within its time limit.
 - How the record commit and the outcome commit reach `main`. The release procedure says downstream projects read a published engine's record from `main`, so the workflow has to put both commits there, and `main` may have moved since the candidate branched.
 - Which existing tools the workflow reuses as they are: `tools/Build-Release.ps1`, `tools/Test-EngineRelease.ps1`, `tools/New-EngineDraft.ps1` and `tools/Publish-EngineRelease.ps1`, and what becomes of `release.yml`, which a `v<n>` tag starts today.
 - What the release procedure in `AGENTS.md` says afterwards, including the steps that the workflow takes over and the recovery steps for a failed run. Today the release procedure calls for deleting the tag if the release checks find that it marks the wrong commit. A deletion rule that targets `v*` applies as soon as the tag exists, so GitHub blocks that recovery for anyone without a bypass.
