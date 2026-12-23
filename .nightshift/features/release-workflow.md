@@ -6,7 +6,6 @@ Automate the engine release procedure in a GitHub Actions workflow, so that a re
 
 - A pushed candidate branch named `r/v<n>` starts the workflow (user direction, 2026-12-14). The user chose a branch over a candidate tag because Git does not reliably delete a tag that other clones have fetched, while `git fetch --prune` removes a remote-tracking branch after the remote branch is deleted. A failed run leaves the branch in place, and a fix commit on the branch starts the workflow again. A successful run creates the `v<n>` tag and deletes the branch.
 - A GitHub tag ruleset lets only the workflow create `v*` tags, so that a tag pushed by hand cannot skip the tests, and the design keeps published release tags from being moved or deleted (user direction, 2026-12-14).
-- Engine v3 is the workflow's first release. The user chose to wait for the workflow instead of releasing v3 by the current procedure (user direction, 2026-12-14).
 - The release suite and the hello-world base test run on a GitHub-hosted runner. On 2026-12-14, a spike workflow built the dev kind of the hello-world base on `windows-latest`. The release suite ran against that build through the off-screen runner and reported `ALL TESTS PASSED (17)` in under five minutes. The hello-world base test ran directly against the same build and passed in 25 seconds. The runner ran in interactive session 2 as `runneradmin`. The spike branch is deleted, and its run is https://github.com/astenlund/Pluri-Bot/actions/runs/49395625657.
 
 ## Proposed direction
@@ -18,6 +17,7 @@ Automate the engine release procedure in a GitHub Actions workflow, so that a re
 
 ## Open questions
 
+- Which engine release is the workflow's first. On 2026-12-14, the user chose to wait for the workflow with engine v3. Engine v3 was then published by the current procedure, as `records/releases/v3.json` records. On 2026-12-23, the user chose to leave open which later release is the first, so an engine release does not have to wait for the workflow.
 - Whether the hosted runner can run today's release suite. The spike of 2026-12-14 ran the suite before the engine cases moved into it. The suite now takes much longer, and it needs the machine conditions that the test step of the release procedure in `AGENTS.md` lists. A run on the chosen runner has to show that the runner meets those conditions and that the suite finishes within its time limit.
 - How the record commit and the outcome commit reach `main`. The release procedure says downstream projects read a published engine's record from `main`, so the workflow has to put both commits there, and `main` may have moved since the candidate branched.
 - Which existing tools the workflow reuses as they are: `tools/Build-Release.ps1`, `tools/Test-EngineRelease.ps1`, `tools/New-EngineDraft.ps1` and `tools/Publish-EngineRelease.ps1`, and what becomes of `release.yml`, which a `v<n>` tag starts today.

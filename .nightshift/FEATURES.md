@@ -197,7 +197,7 @@ Draw every engine screen in place within the console's alternate screen buffer, 
 
 ### [Release workflow](features/release-workflow.md)
 
-Move the engine release procedure into a GitHub Actions workflow that a pushed `r/v<n>` candidate branch starts: it builds, runs the release suite and the hello-world base test on a hosted runner, records the tested hashes, tags and publishes with the user's approval, then reads the release back and records the outcome. A tag ruleset lets only the workflow create `v*` tags, and engine v3 is the workflow's first release.
+Move the engine release procedure into a GitHub Actions workflow that a pushed `r/v<n>` candidate branch starts: it builds, runs the release suite and the hello-world base test on a hosted runner, records the tested hashes, tags and publishes with the user's approval, then reads the release back and records the outcome. A tag ruleset lets only the workflow create `v*` tags.
 
 **Requires:** none.
 
