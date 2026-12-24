@@ -8,7 +8,7 @@ The repository-home design's step 1 moved only the release-suite cases that read
 
 Pluri-Bot's part is in place. Pluri-Bot owns the shared harness, [`tests/PluriBotHarness.ps1`](../../tests/PluriBotHarness.ps1), and the engine cases, which [`tests/Test-PluriBotEngine.ps1`](../../tests/Test-PluriBotEngine.ps1) runs against a package that it assembles from the base's engine and the fixture mission in `tests/fixtures/keyed-mission/`. [`tests/Test-PluriBotBase.ps1`](../../tests/Test-PluriBotBase.ps1) uses the same harness and keeps only the helpers that serve its own cases. [`tests/Test-PluriBotSuite.ps1`](../../tests/Test-PluriBotSuite.ps1) runs both as the release suite.
 
-DLSS5-Bot's part remains. Until DLSS5-Bot removes the moved cases and vendors the harness, the moved cases and their helpers exist in both repositories.
+DLSS5-Bot's part is also done, as the section "What DLSS5-Bot's part changed" describes, so the feature is closed.
 
 ## Decisions
 
@@ -25,7 +25,9 @@ The user agreed these decisions on 2026-12-22.
 - The case about a newer DLSS release always built that release on the base's own engine. It is now named `package a hello-world launch beside a newer DLSS release leaves its engine, its mission and the shared AppData copy unchanged`. One round has a newer mission and the other a newer engine, and each asserts that the base keeps its engine version, engine hash and mission and that the shared copy stays unchanged.
 - Some moved cases passed without reaching the check that they name, because they accepted any refusal of the expected type or built a fixture that the engine refused earlier. So `Assert-PluriBotThrows` now takes the expected reason as well as the exception type, and it fails when a case names no reason. `Assert-PluriBotProcessRefused` does the same for a launched package, because one exit code serves many refusals.
 
-## What remains in DLSS5-Bot
+## What DLSS5-Bot's part changed
 
-- DLSS5-Bot removes the moved cases and their helpers from its suite, and it vendors `tests/PluriBotHarness.ps1` from a pinned Pluri-Bot commit. Each refusal that its remaining cases assert through the harness then names its reason.
-- DLSS5-Bot keeps the wording half of each case that mixed engine behavior with the DLSS mission's text. The engine half of these cases moved here, where a fixture mission stands in for that text.
+DLSS5-Bot reported its part as finished in the inbox report `2026-12-24-engine-cases-removed-from-dlss5-bot.md`.
+
+- DLSS5-Bot removed the moved cases from its suite, and it vendors `tests/PluriBotHarness.ps1` from a pinned Pluri-Bot commit. The remaining cases of its release suite run on that harness.
+- DLSS5-Bot kept the part of each mixed case that asserts something about the DLSS mission's own text and files, such as the stores that the mission declares. The engine half of these cases moved here, where a fixture mission stands in for that text.
