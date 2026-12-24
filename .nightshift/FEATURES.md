@@ -122,6 +122,10 @@ A new mission, in its own package, would install an AI host on a computer that h
 
 A new project, Render-Bot, would ship one multi-mission package for missions that change how a game produces a frame. It would accept missions from any vendor. The first package would include DLSS 5 and Reflex 2. HDR is also in scope. Each mission would keep its own repository and release line, and Render-Bot would build its package from their releases. Each mission that depends on specific hardware would check the machine and fail closed.
 
+### [Targeted release suite](features/targeted-release-suite.md)
+
+Before an engine release, Pluri-Bot could run a selected part of its release suite and reuse the other results from an earlier release. DLSS5-Bot worked this way until the user agreed on 2026-12-25 that it runs every case instead. The draft records why a full run is still the safer choice for an engine. The release procedure keeps the full run.
+
 ## Launch preflight
 
 ### [Diagnosis-only recovery sessions](features/diagnosis-only-recovery-sessions.md)
