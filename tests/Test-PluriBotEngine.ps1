@@ -9,10 +9,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # The engine's own cases. They run against a package that this suite assembles from the base's engine and the fixture mission in
-# fixtures/keyed-mission, of the same build kind as the base. That mission declares dlss5, keyed stores and the display check, because
-# the engine's keyed notes, location records, game fingerprints, updates and releases serve only such a mission. Its text is a small
-# stand-in, so no case here depends on the wording of the DLSS mission. The launches use isolated stores and a stub host; run this file
-# only through tools/Invoke-SuiteOffscreen.ps1.
+# fixtures/keyed-mission, of the same build kind as the base. That mission declares the dlss5 id because the engine keeps location
+# records, game fingerprints, updates and releases only for that mission. It declares keyed stores and the display check so that the
+# cases also exercise keyed notes and that check. Its text is a small stand-in, so no case here depends on the wording of the DLSS
+# mission. The launches use isolated stores and a stub host; run this file only through tools/Invoke-SuiteOffscreen.ps1.
 # Every other Test-PluriBot file here is a case file of this suite, loaded in the order of its name.
 $caseFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'Test-PluriBot*.ps1' -File | Where-Object { $_.Name -cnotin @('Test-PluriBotSuite.ps1', 'Test-PluriBotEngine.ps1', 'Test-PluriBotBase.ps1') } | Sort-Object Name)
 $basePath = [IO.Path]::GetFullPath($UpdaterPath)
