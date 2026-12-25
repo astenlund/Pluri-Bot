@@ -29,11 +29,7 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Open
 
-### A batch agent gets no prompt when a granted folder's path holds an ampersand and no space
-
-`Invoke-PluriBotInteractiveAgent` in `engine/payload.ps1` starts an agent whose file name ends in `.cmd` through `cmd.exe`, and it passes the arguments through `ProcessStartInfo.ArgumentList`. .NET quotes such an argument only when the argument is empty or holds whitespace or a quote. So a granted folder such as `C:\R&D\Game` reaches `cmd.exe` without quotes, and `cmd.exe` ends the agent's command at the ampersand. A probe on 2026-12-23 called the function of engine v3 with a batch stub. The stub received `--add-dir` with the path cut before the ampersand and received no prompt, and the launch returned exit code 1. `cmd.exe` then treated the text after the ampersand as another command, so a folder name can make the launch run a program of that name. The same probe passed with a folder whose name held an ampersand and spaces, and with an ampersand only in the path of the agent. `ConvertTo-PluriBotBatchArgument` already protects percent signs for a batch agent, so the fix probably belongs there. The probe covered only the ampersand, so the fix should also check the other characters that `cmd.exe` treats as operators. An agent that is an `.exe` file does not go through `cmd.exe`. The release suite shows the defect when the LocalAppData path holds an ampersand and no space, because the cases that start a batch agent stub fail there.
-
-**Requires:** none.
+Nothing captured yet.
 
 ## History
 
