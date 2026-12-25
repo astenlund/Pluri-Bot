@@ -21,8 +21,8 @@ DLSS5-Bot dropped the targeted run after its engine cases had moved to Pluri-Bot
 
 ## Why it could still help here
 
-- Pluri-Bot now holds the engine cases that made DLSS5-Bot's suite long. The full suite keeps about half of the logical processors busy for many minutes.
-- The feature [Release workflow](release-workflow.md) still has to settle whether a GitHub-hosted runner can finish the full suite within its time limit. A shorter run would make that easier.
+- Pluri-Bot now holds the engine cases that made DLSS5-Bot's suite long. By default, the full suite keeps about half of the logical processors busy for many minutes.
+- The [release workflow](release-workflow.md) runs the full suite on a GitHub-hosted runner for every candidate. On 2026-12-25, the suite took 36 minutes there with four worker processes, one for each logical processor of the runner. A shorter run would shorten the wait before the user can approve a release.
 
 ## Objections
 
@@ -32,6 +32,6 @@ DLSS5-Bot dropped the targeted run after its engine cases had moved to Pluri-Bot
 
 ## Open questions
 
-- Whether the full suite takes long enough to justify the risk. A run on the hosted runner that the feature "Release workflow" chooses would help to answer this.
+- Whether the 36 minutes that the full suite takes on the hosted runner justify the risk.
 - Whether the author can select reliably which cases an engine change affects, or whether a rule has to derive the selection from the engine code that changed.
 - Which earlier release the results may come from, and how the suite records them so that a later release can reuse them.
