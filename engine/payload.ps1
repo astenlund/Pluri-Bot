@@ -1946,7 +1946,7 @@ function Invoke-PluriBotRepairRelaunch {
 # Embedded sections. The framing, the section region, both body grammars, the engine hash, the mission hash and the published form are
 # fixed for every later version, so all versions compute the same values for the same file.
 $script:PluriBotSectionPrefix = '### === DLSS5_' + 'SECTION_'
-$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'release_mission_hash', 'kept_release', 'update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+$script:PluriBotStateKeys = @('state_schema', 'armed', 'mission_edited', 'replaced_mission_hash', 'own_release', 'release_mission_hash', 'kept_release', 'update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
 $script:PluriBotTestRecordLimit = 256
 $script:PluriBotTestDeclarationLimit = 32
 # The one test-name grammar that declarations, test file names, records and the run item share.
@@ -2634,7 +2634,7 @@ function ConvertTo-PluriBotMachineConfigBytes {
 }
 
 function New-PluriBotUpdateRecord {
-    param([Parameter(Mandatory)][int]$FromVersion, [AllowNull()][string]$FromPair = $null, [AllowNull()][string]$FromMissionHash, [Parameter(Mandatory)][string]$FromSha256, [bool]$ReplacedEdit = $false, [AllowNull()][string]$BackupSha256 = $null, [bool]$KeptMission = $false, [AllowNull()][string]$OfferedMissionHash = $null)
+    param([Parameter(Mandatory)][int]$FromVersion, [AllowNull()][string]$FromPair = $null, [AllowNull()][string]$FromMissionHash, [Parameter(Mandatory)][string]$FromSha256, [bool]$KeptMission = $false, [AllowNull()][string]$OfferedMissionHash = $null)
 
     # A [string] parameter turns a passed null into an empty string, so the optional values are normalized back to null. The previous pair
     # is the copy's displayed pair before the update, which only the what's-changed box reads.
@@ -2642,7 +2642,7 @@ function New-PluriBotUpdateRecord {
     $pair = & $normalize $FromPair
     if ($null -ne $pair -and $pair -cnotmatch $script:PluriBotDisplayedPairPattern) { throw [FormatException]::new('update_from_pair is invalid.') }
 
-    return [pscustomobject]@{ FromVersion = $FromVersion; FromPair = $pair; FromMissionHash = (& $normalize $FromMissionHash); FromSha256 = $FromSha256; ReplacedEdit = $ReplacedEdit; BackupSha256 = (& $normalize $BackupSha256); EngineBackupSha256 = $null; KeptMission = $KeptMission; OfferedMissionHash = (& $normalize $OfferedMissionHash) }
+    return [pscustomobject]@{ FromVersion = $FromVersion; FromPair = $pair; FromMissionHash = (& $normalize $FromMissionHash); FromSha256 = $FromSha256; EngineBackupSha256 = $null; KeptMission = $KeptMission; OfferedMissionHash = (& $normalize $OfferedMissionHash) }
 }
 
 function Get-PluriBotUpdateOffer {
@@ -2745,19 +2745,18 @@ function ConvertFrom-PluriBotStateBody {
         if (-not $state.MissionEdited) { throw [FormatException]::new('replaced_mission_hash requires mission_edited.') }
         $state.ReplacedMissionHash = & $hash 'replaced_mission_hash'
     }
-    $updateKeys = @('update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_backup_sha256', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
+    $updateKeys = @('update_from_version', 'update_from_pair', 'update_from_mission_hash', 'update_from_sha256', 'update_replaced_edit', 'update_engine_backup_sha256', 'update_kept_mission', 'update_offered_mission_hash')
     if (@($updateKeys | Where-Object { $values.Contains($_) }).Count -gt 0) {
         $version = 0
         if (-not $values.Contains('update_from_version') -or $values['update_from_version'] -cnotmatch '\A[1-9][0-9]{0,8}\z' -or -not [int]::TryParse($values['update_from_version'], [ref]$version)) { throw [FormatException]::new('update_from_version is invalid.') }
         if (-not $values.Contains('update_from_sha256') -or -not $values.Contains('update_replaced_edit')) { throw [FormatException]::new('Update record is incomplete.') }
-        $state.Update = New-PluriBotUpdateRecord -FromVersion $version -FromPair $(if ($values.Contains('update_from_pair')) { $values['update_from_pair'] } else { $null }) -FromMissionHash $(if ($values.Contains('update_from_mission_hash')) { & $hash 'update_from_mission_hash' } else { $null }) -FromSha256 (& $hash 'update_from_sha256') -ReplacedEdit (& $boolean 'update_replaced_edit')
-        if ($state.Update.ReplacedEdit -ne $values.Contains('update_backup_sha256')) { throw [FormatException]::new('update_backup_sha256 must be present exactly when update_replaced_edit is true.') }
-        if ($state.Update.ReplacedEdit) { $state.Update.BackupSha256 = & $hash 'update_backup_sha256' }
+        $state.Update = New-PluriBotUpdateRecord -FromVersion $version -FromPair $(if ($values.Contains('update_from_pair')) { $values['update_from_pair'] } else { $null }) -FromMissionHash $(if ($values.Contains('update_from_mission_hash')) { & $hash 'update_from_mission_hash' } else { $null }) -FromSha256 (& $hash 'update_from_sha256')
+        # No update replaces an edited mission. Engines v1 to v3 require the line, so it stays with its one value.
+        if ($values['update_replaced_edit'] -cne 'false') { throw [FormatException]::new('update_replaced_edit must be false.') }
         if ($values.Contains('update_engine_backup_sha256')) { $state.Update.EngineBackupSha256 = & $hash 'update_engine_backup_sha256' }
-        # An engine-only update kept the copy's mission, so it replaced no edit; only such a record can offer the release's mission.
+        # An engine-only update kept the copy's mission; only such a record can offer the release's mission.
         if ($values.Contains('update_kept_mission')) {
             if ($values['update_kept_mission'] -cne 'true') { throw [FormatException]::new('update_kept_mission must be true when present.') }
-            if ($state.Update.ReplacedEdit) { throw [FormatException]::new('update_kept_mission cannot come with update_replaced_edit: true.') }
             $state.Update.KeptMission = $true
         }
         if ($values.Contains('update_offered_mission_hash')) {
@@ -2800,8 +2799,7 @@ function ConvertTo-PluriBotStateBody {
         if ($null -ne $fromPair) { $lines.Add('update_from_pair: ' + $fromPair) }
         if ($null -ne $State.Update.FromMissionHash) { $lines.Add('update_from_mission_hash: ' + $State.Update.FromMissionHash) }
         $lines.Add('update_from_sha256: ' + $State.Update.FromSha256)
-        $lines.Add('update_replaced_edit: ' + $(if ($State.Update.ReplacedEdit) { 'true' } else { 'false' }))
-        if ($State.Update.ReplacedEdit) { $lines.Add('update_backup_sha256: ' + $State.Update.BackupSha256) }
+        $lines.Add('update_replaced_edit: false')
         $engineBackupSha256 = Get-PluriBotStateField $State.Update 'EngineBackupSha256'
         if ($null -ne $engineBackupSha256) { $lines.Add('update_engine_backup_sha256: ' + $engineBackupSha256) }
         $offer = Get-PluriBotUpdateOffer $State.Update
@@ -4891,7 +4889,7 @@ function Get-PluriBotSharedStateStamp {
 function Test-PluriBotLocalMissionPublished {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Trust)
 
-    # The .bkp and update_replaced_edit test: the copy's published form matches the whole-file record for its version. A local engine alone
+    # The .bkp test: the copy's published form matches the whole-file record for its version. A local engine alone
     # changes the published form, so for a copy on one the mission counts as published only while its hash is the published mission its
     # adoption recorded, which never depends on the canonical copy; an unknown one counts as edited.
     if (Test-PluriBotLocalEngine $Local) {
@@ -4917,7 +4915,7 @@ function Test-PluriBotEngineOnlyUpdate {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Chosen, [Parameter(Mandatory)]$Trust)
 
     # From v59 an edited DLSS copy keeps its mission and takes only the release's engine; every other update replaces the whole file.
-    if ($null -eq $Local.State -or $Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
+    if ($Local.MissionId -cne 'dlss5' -or $Chosen.MissionId -cne 'dlss5') { return $false }
 
     return -not (Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust)
 }
@@ -4928,12 +4926,10 @@ function New-PluriBotUpdatedCopyBytes {
     $missionPublished = Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust
     $engineOnly = Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust
     $fromMission = $null
-    if ($null -ne $Local.State) {
-        # An edited copy whose own mission is the release's already ran the mission the update brings, so the update starts from it.
-        if ($Local.State.MissionEdited -and $Local.MissionSha256 -cne $Chosen.MissionSha256) { $fromMission = $Local.State.ReplacedMissionHash }
-        elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
-    }
-    $pending = if ($null -ne $Local.State) { $Local.State.Update } else { $null }
+    # An edited copy whose own mission is the release's already ran the mission the update brings, so the update starts from it.
+    if ($Local.State.MissionEdited -and $Local.MissionSha256 -cne $Chosen.MissionSha256) { $fromMission = $Local.State.ReplacedMissionHash }
+    elseif ($missionPublished) { $fromMission = $Local.MissionSha256 }
+    $pending = $Local.State.Update
     # A Take over a local engine backs up the copy being replaced. Other updates keep the pending backup's hash.
     $engineBackupSha256 = if (Test-PluriBotLocalEngine $Local) { $Local.Sha256 } else { Get-PluriBotStateField $pending 'EngineBackupSha256' }
     if ($engineOnly) {
@@ -4952,12 +4948,10 @@ function New-PluriBotUpdatedCopyBytes {
 
         return ,(Set-PluriBotPackageSections -Bytes $Chosen.PublishedBytes -Bodies ([ordered]@{ MISSION = (ConvertTo-PluriBotMissionBody $Local.MissionFiles); STATE = (ConvertTo-PluriBotStateBody $state) }))
     }
-    # A replaced edit is kept as the .bkp, which this update writes from the local bytes.
-    $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256 -ReplacedEdit (-not $missionPublished) -BackupSha256 $(if ($missionPublished) { $null } else { $Local.Sha256 })
-    # A record still pending keeps reporting against the state the user last acknowledged, and a pending replaced edit keeps its .bkp.
+    $record = New-PluriBotUpdateRecord -FromVersion ([int]$Local.Version) -FromPair (Get-PluriBotDisplayedPair $Local) -FromMissionHash $fromMission -FromSha256 $Local.Sha256
+    # A record still pending keeps reporting against the state the user last acknowledged.
     if ($null -ne $pending) {
-        $backupSha256 = if ($pending.ReplacedEdit) { $pending.BackupSha256 } else { $record.BackupSha256 }
-        $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256 -ReplacedEdit ($pending.ReplacedEdit -or $record.ReplacedEdit) -BackupSha256 $backupSha256
+        $record = New-PluriBotUpdateRecord -FromVersion $pending.FromVersion -FromPair (Get-PluriBotStateField $pending 'FromPair') -FromMissionHash $pending.FromMissionHash -FromSha256 $pending.FromSha256
     }
     $record.EngineBackupSha256 = $engineBackupSha256
     # Test records travel with the copy across the update; they name their mission hash, so a replaced mission's records stop matching.
@@ -5065,26 +5059,24 @@ function Invoke-PluriBotPackageCheckProcess {
 function Get-PluriBotCopyUpdatePlan {
     param([Parameter(Mandatory)]$Local, [Parameter(Mandatory)]$Gate, [Parameter(Mandatory)]$Trust, $Chosen = $null, [switch]$IsSlot)
 
-    if ($IsSlot) { return [pscustomobject]@{ Skip = $false; Backup = $false; KeepBackup = $false; Reason = ''; EngineOnly = $false; Bytes = $null } }
+    if ($IsSlot) { return [pscustomobject]@{ Skip = $false; Backup = $false; Reason = ''; EngineOnly = $false; Bytes = $null } }
+    # An update rewrites the STATE section, so a copy whose STATE this engine cannot read stays as it is.
+    if ($null -eq $Local.State) { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: this engine cannot read this copy''s STATE section, which a newer engine may have written. This copy was left as it was.'; EngineOnly = $false; Bytes = $null } }
     $edited = -not $(if ($null -ne $Chosen) { Test-PluriBotUpdateMissionPublished $Local $Chosen $Trust } else { Test-PluriBotLocalMissionPublished $Local $Trust })
-    $pending = $null -ne $Local.State -and $null -ne $Local.State.Update -and $Local.State.Update.ReplacedEdit
-    # The .bkp belongs to the edit the pending update replaced, so a copy edited again since has nowhere safe to keep its new edit,
-    # and an engine-only record would drop the pending one's account of that .bkp.
-    if ($pending -and $edited) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = ('This copy was edited after an update that replaced an earlier edit, and that update is not yet acknowledged, so the next update was not applied. Open ' + $script:PluriBotSelfFileName + ', read what the what''s-changed box says about the earlier edit, acknowledge the box, then run it again.') } }
     if ($null -ne $Chosen -and (Test-PluriBotEngineOnlyUpdate $Local $Chosen $Trust)) {
         # The edit stays in the copy, so the .bkp is only the Git gate's copy of the previous file, and a tracked .bkp blocks nothing.
         # The kept mission can make the assembled copy invalid on its own, for instance larger than a package may be; that skips the update too.
         try { $bytes = New-PluriBotUpdatedCopyBytes -Local $Local -Chosen $Chosen -Trust $Trust }
-        catch [FormatException] { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'The update was not applied: this copy''s edited mission cannot be carried into version ' + $Chosen.Version + ': ' + $_.Exception.Message + ' This copy stays on its current version.'; EngineOnly = $true; Bytes = $null } }
+        catch [FormatException] { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: this copy''s edited mission cannot be carried into version ' + $Chosen.Version + ': ' + $_.Exception.Message + ' This copy stays on its current version.'; EngineOnly = $true; Bytes = $null } }
         $refusal = Invoke-PluriBotReleaseCheck -Bytes $bytes -Chosen $Chosen
-        if ($refusal.Length -gt 0) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'The update was not applied: ' + $refusal + ' This copy stays on its current version, and the next launch tries again.'; EngineOnly = $true; Bytes = $null } }
+        if ($refusal.Length -gt 0) { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: ' + $refusal + ' This copy stays on its current version, and the next launch tries again.'; EngineOnly = $true; Bytes = $null } }
 
-        return [pscustomobject]@{ Skip = $false; Backup = $Gate.Backup; KeepBackup = $false; Reason = ''; EngineOnly = $true; Bytes = $bytes }
+        return [pscustomobject]@{ Skip = $false; Backup = $Gate.Backup; Reason = ''; EngineOnly = $true; Bytes = $bytes }
     }
     $backup = $Gate.Backup -or $edited
-    if ($backup -and $Gate.BackupTracked) { return [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = ('This copy''s mission differs from its published version and needs ' + $script:PluriBotSelfFileName + '.bkp before an update, but Git tracks that .bkp file, so the update was not applied. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then run ' + $script:PluriBotSelfFileName + ' again.') } }
+    if ($backup -and $Gate.BackupTracked) { return [pscustomobject]@{ Skip = $true; Backup = $false; Reason = ('This copy''s mission differs from its published version and needs ' + $script:PluriBotSelfFileName + '.bkp before an update, but Git tracks that .bkp file, so the update was not applied. Stop Git tracking that .bkp, for example with git rm --cached ' + $script:PluriBotSelfFileName + '.bkp and a commit, then run ' + $script:PluriBotSelfFileName + ' again.') } }
 
-    return [pscustomobject]@{ Skip = $false; Backup = $backup; KeepBackup = $pending; Reason = ''; EngineOnly = $false; Bytes = $null }
+    return [pscustomobject]@{ Skip = $false; Backup = $backup; Reason = ''; EngineOnly = $false; Bytes = $null }
 }
 
 function Invoke-PluriBotGameCopyUpdate {
@@ -5104,9 +5096,7 @@ function Invoke-PluriBotGameCopyUpdate {
     if ($engineOnly -ne [bool]$Plan.EngineOnly -or ($engineOnly -and -not [Linq.Enumerable]::SequenceEqual[byte]([byte[]]$Plan.Bytes, [byte[]]$bytes))) { throw [IO.InvalidDataException]::new(('The update changed after the release''s engine checked it. Run ' + $script:PluriBotSelfFileName + ' again.')) }
     if ($Plan.Backup) {
         $backupPath = $Path + '.bkp'
-        # While a pending record reports a replaced edit, the .bkp is that edit's only copy, so it is never rewritten, even when it is gone:
-        # this copy is then the unedited published form, and the box reports the missing .bkp instead of naming a file holding something else.
-        if (-not $Plan.KeepBackup) { Invoke-PluriBotAtomicReplacement -Path $backupPath -Bytes $Local.Bytes -GamePath }
+        Invoke-PluriBotAtomicReplacement -Path $backupPath -Bytes $Local.Bytes -GamePath
     }
     Assert-PluriBotBootstrapSnapshot $Local
     Invoke-PluriBotAtomicReplacement -Path $Path -Bytes $bytes -GamePath -ExpectedSnapshot $Local.Snapshot
@@ -5190,9 +5180,7 @@ function Invoke-PluriBotBootstrapAdoption {
         # adoption writes nothing, so this and the trust record come after every refusal above, the Git state's recheck included.
         if ($null -ne $state.Stage -and $state.Stage.Kind -ceq 'interrupted') { Remove-PluriBotStageState $trust }
         if (Test-PluriBotLocalEngine $candidate) { Write-PluriBotLocalEngineTrust $candidate }
-        # While a pending record reports a replaced edit, the .bkp is that edit's only copy, so it is never rewritten.
-        $pendingBackup = $null -ne $local.State.Update -and $local.State.Update.ReplacedEdit
-        if ($gate.Backup -and -not $pendingBackup) { Invoke-PluriBotAtomicReplacement -Path ($TargetPath + '.bkp') -Bytes ([byte[]]$local.Bytes) -GamePath }
+        if ($gate.Backup) { Invoke-PluriBotAtomicReplacement -Path ($TargetPath + '.bkp') -Bytes ([byte[]]$local.Bytes) -GamePath }
         Assert-PluriBotBootstrapSnapshot $local
         Invoke-PluriBotAtomicReplacement -Path $TargetPath -Bytes $bytes -GamePath -ExpectedSnapshot $local.Snapshot
         $activated = Read-PluriBotInstalledBootstrap -Path $TargetPath -GamePath
@@ -5660,7 +5648,7 @@ function Invoke-PluriBotStartupReconciliation {
                     # A game copy is written only under its folder guard; while another operation holds it, the update waits for a later launch.
                     if (-not $plan.Skip -and -not $isSlot) {
                         try { $guard = Enter-PluriBotFolderGuard -Path $Path -Operation 'update' }
-                        catch [InvalidOperationException] { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = 'The update was not applied: ' + $_.Exception.Message + ' The update is applied at a later launch, once that has ended.' } }
+                        catch [InvalidOperationException] { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; Reason = 'The update was not applied: ' + $_.Exception.Message + ' The update is applied at a later launch, once that has ended.' } }
                     }
                     # Take keeps the local package in its engine backup, under the same Git rules as the .bkp: Git must not track it. Git is
                     # asked under the folder guard, just before the writes, and a tracked backup skips the update like any other skip.
@@ -5671,7 +5659,7 @@ function Invoke-PluriBotStartupReconciliation {
                             if (Test-PluriBotGitTracksPath (Get-PluriBotEngineBackupPath $Path)) { $skipReason = 'The release was not taken: it keeps this local package as ' + $engineBackup + ', but Git tracks that file. Stop Git tracking it, for example with git rm --cached ' + $engineBackup + ' and a commit, then run ' + $script:PluriBotSelfFileName + ' again.' }
                         }
                         catch [IO.InvalidDataException] { $skipReason = 'The release was not taken: it keeps this local package as ' + $engineBackup + ', but Git could not tell whether it tracks that file (' + $_.Exception.Message + '). Repair the repository so Git can inspect it, then run ' + $script:PluriBotSelfFileName + ' again.' }
-                        if ($null -ne $skipReason) { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; KeepBackup = $false; Reason = $skipReason } }
+                        if ($null -ne $skipReason) { $plan = [pscustomobject]@{ Skip = $true; Backup = $false; Reason = $skipReason } }
                     }
                     if ($plan.Skip) {
                         # A skipped update leaves this copy as the one that runs, so full engine admission applies to it.
@@ -8571,7 +8559,8 @@ $script:PluriBotReleaseNotesByVersion = [ordered]@{
         'When an update skips engine versions, the what''s-changed box now shows the release notes of each engine version since the one the copy ran before, each under its own version. Before, it showed only the notes of the newest engine.'
     )
     4 = @(
-        'A launch now passes a folder whose path holds an ampersand or a caret, such as C:\R&D\Game, unchanged to an AI host that is a .cmd file. Before, unless the path also held a space, an ampersand cut the command there, so the AI host got no prompt and Windows tried to run the rest of the path as a command, and a caret was dropped from the path.'
+        'A launch now passes a folder whose path holds an ampersand or a caret, such as C:\R&D\Game, unchanged to an AI host that is a .cmd file. Before, only a path that also held a space arrived unchanged. In any other path, an ampersand cut the command there, so the AI host got no prompt and Windows tried to run the rest of the path as a command. A caret in such a path was dropped, so the AI host got the wrong folder.'
+        'An update now leaves a copy as it was when the copy''s STATE section has a form that this engine does not know, which a newer engine may have written. Before, the update replaced that section.'
     )
 }
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
@@ -9399,23 +9388,6 @@ function Write-PluriBotChangesBox {
     elseif ($missionChanged) { '  THE MISSION CHANGED. Review it before arming.' }
     else { '  The mission did not change.' }
     Write-PluriBotLine $missionLine
-    if ($update.ReplacedEdit) {
-        $backupPath = $Path + '.bkp'
-        # An update that replaces an edit always writes or keeps the .bkp, so it is the only place this release puts the edit, and the record holds its hash.
-        $backupState = 'missing'
-        if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
-            $backupState = 'changed'
-            try { if ((Get-PluriBotFileSha256 $backupPath) -ceq $update.BackupSha256) { $backupState = 'kept' } }
-            catch [IO.IOException], [UnauthorizedAccessException] { $backupState = 'unreadable' }
-        }
-        $backupLine = switch ($backupState) {
-            'kept' { 'The previous file is kept as ' + $backupPath + '.' }
-            'missing' { $backupPath + ', which held the previous file, is no longer there, so the edit survives only where you saved or committed it yourself.' }
-            'changed' { $backupPath + ' has changed since the update and no longer holds the previous file, so the edit survives only where you saved or committed it yourself.' }
-            default { $backupPath + ' could not be read, so whether it still holds the previous file is unknown.' }
-        }
-        Write-PluriBotLine ('  A local mission edit was replaced. ' + $backupLine)
-    }
     # Each half's notes describe its own changes, so a release that left a half unchanged does not repeat that half's notes.
     Write-PluriBotReleaseNotes -Engine:$engineChanged -FromVersion $update.FromVersion -Mission $(if ($missionChanged) { $Identity } else { $null })
 }

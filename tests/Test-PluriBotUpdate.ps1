@@ -75,7 +75,7 @@ Invoke-PluriBotCase 'package update record reports against the acknowledged stat
     $trust = (New-PluriBotTrustFixture -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }).Trust
     $local = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Armed $true))
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $local -Chosen $script:CandidateIdentity -Trust $trust)).State
-    Assert-PluriBotTrue (-not $state.Armed -and $state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromMissionHash -ceq $local.MissionSha256 -and -not $state.Update.ReplacedEdit) 'An unedited update record is wrong.'
+    Assert-PluriBotTrue (-not $state.Armed -and $state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromMissionHash -ceq $local.MissionSha256) 'An unedited update record is wrong.'
     # From v59 an edited DLSS copy keeps its mission, its edit marker and its records, and is offered the release's mission unless it is the
     # one the edit replaced.
     $editedFiles = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
@@ -88,36 +88,34 @@ Invoke-PluriBotCase 'package update record reports against the acknowledged stat
     Assert-PluriBotTrue ($updated.MissionSha256 -ceq $edited.MissionSha256 -and $state.MissionEdited -and $state.ReplacedMissionHash -ceq $local.MissionSha256 -and -not $state.Armed) 'An edited copy did not keep its mission and edit marker, disarmed.'
     $kept = Get-PluriBotStateRecords $state
     Assert-PluriBotTrue ($kept.Count -eq 1 -and $kept[0].Name -ceq 'unit' -and $kept[0].Mission -ceq $editedMission) 'An engine-only update did not keep the test records of the kept mission.'
-    Assert-PluriBotTrue ($state.Update.KeptMission -and -not $state.Update.ReplacedEdit -and $null -eq $state.Update.BackupSha256 -and $state.Update.FromMissionHash -ceq $local.MissionSha256 -and $null -eq $state.Update.OfferedMissionHash) 'An edited copy whose replaced mission is the release''s was offered it, or its record is wrong.'
+    Assert-PluriBotTrue ($state.Update.KeptMission -and $state.Update.FromMissionHash -ceq $local.MissionSha256 -and $null -eq $state.Update.OfferedMissionHash) 'An edited copy whose replaced mission is the release''s was offered it, or its record is wrong.'
     $handEdited = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](66) }))
     $updated = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $handEdited -Chosen $script:CandidateIdentity -Trust $trust)
     $state = $updated.State
     Assert-PluriBotTrue ($updated.MissionSha256 -ceq $handEdited.MissionSha256 -and $state.MissionEdited -and $null -eq $state.ReplacedMissionHash -and $state.Update.KeptMission -and $null -eq $state.Update.FromMissionHash -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'A hand-edited copy did not keep its mission and get the release''s offered.'
-    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) })))
+    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64) })))
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $pending -Chosen $script:CandidateIdentity -Trust $trust)).State
-    Assert-PluriBotTrue ($state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromSha256 -ceq ('d' * 64) -and $state.Update.ReplacedEdit -and $state.Update.BackupSha256 -ceq ('f' * 64)) 'A second update did not merge into the pending record or dropped the backup hash of its kept .bkp.'
-    $pendingUnedited = New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false }))
+    Assert-PluriBotTrue ($state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromSha256 -ceq ('d' * 64)) 'A second update did not merge into the pending record.'
+    $pendingUnedited = New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64) }))
     $editedSince = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes ([byte[]]$pendingUnedited) -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](68) }))
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $editedSince -Chosen $script:CandidateIdentity -Trust $trust)).State
-    Assert-PluriBotTrue ($state.Update.FromSha256 -ceq ('d' * 64) -and $state.Update.KeptMission -and -not $state.Update.ReplacedEdit -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'An edit made since an unedited pending update did not keep its mission against the pending record.'
+    Assert-PluriBotTrue ($state.Update.FromSha256 -ceq ('d' * 64) -and $state.Update.KeptMission -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'An edit made since an unedited pending update did not keep its mission against the pending record.'
     # A second engine-only update keeps the pending record's from-fields and takes the newest offer.
-    $pendingKept = New-PluriBotStateLines -MissionEdited $true -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('e' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = ('a' * 64) })
+    $pendingKept = New-PluriBotStateLines -MissionEdited $true -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('e' * 64); KeptMission = $true; OfferedMissionHash = ('a' * 64) })
     $keptAgain = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](69) }) -State $pendingKept)
     $state = (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $keptAgain -Chosen $script:CandidateIdentity -Trust $trust)).State
     Assert-PluriBotTrue ($state.Update.FromVersion -eq $script:CandidateVersion -and $state.Update.FromSha256 -ceq ('e' * 64) -and $state.Update.KeptMission -and $state.Update.OfferedMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'A second engine-only update did not keep the pending from-fields with the newest offer.'
 }
 
 Invoke-PluriBotCase 'package engine-only update state keys round trip and refuse other combinations' {
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = ('b' * 64); FromSha256 = ('a' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = ('c' * 64) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = ('b' * 64); FromSha256 = ('a' * 64); KeptMission = $true; OfferedMissionHash = ('c' * 64) }
     $lines = New-PluriBotStateLines -MissionEdited $true -ReplacedMissionHash ('b' * 64) -Update $update
     Assert-PluriBotEqual ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: ' + $script:CandidateVersion + '|update_from_mission_hash: ' + ('b' * 64) + '|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: false|update_kept_mission: true|update_offered_mission_hash: ' + ('c' * 64)) 'Engine-only state lines changed shape.'
     $read = ConvertFrom-PluriBotStateBody $lines
-    Assert-PluriBotTrue ($read.Update.KeptMission -and $read.Update.OfferedMissionHash -ceq ('c' * 64) -and -not $read.Update.ReplacedEdit) 'An engine-only record did not round trip.'
+    Assert-PluriBotTrue ($read.Update.KeptMission -and $read.Update.OfferedMissionHash -ceq ('c' * 64)) 'An engine-only record did not round trip.'
     $noOffer = @($lines | Where-Object { -not $_.StartsWith('update_offered_mission_hash') })
     Assert-PluriBotTrue ((ConvertFrom-PluriBotStateBody $noOffer).Update.KeptMission -and $null -eq (ConvertFrom-PluriBotStateBody $noOffer).Update.OfferedMissionHash) 'An engine-only record without an offer did not read.'
     Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @($lines | Where-Object { -not $_.StartsWith('update_kept_mission') }) } ([FormatException]) 'An offer without a kept mission was accepted.' 'update_offered_mission_hash requires update_kept_mission.'
-    $replaced = @($noOffer | ForEach-Object { if ($_ -ceq 'update_replaced_edit: false') { 'update_replaced_edit: true'; 'update_backup_sha256: ' + ('d' * 64) } else { $_ } })
-    Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody $replaced } ([FormatException]) 'A kept mission beside a replaced edit was accepted.' 'update_kept_mission cannot come with update_replaced_edit: true.'
     Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @($noOffer | ForEach-Object { if ($_ -ceq 'update_kept_mission: true') { 'update_kept_mission: false' } else { $_ } }) } ([FormatException]) 'A false kept-mission key was accepted.' 'update_kept_mission must be true when present.'
 }
 
@@ -264,12 +262,6 @@ Invoke-PluriBotCase 'package update plan keeps edits recoverable' {
     $both = (New-PluriBotTrustFixture -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256; (Get-PluriBotPairKey $successor) = $successor.Sha256 }).Trust
     $plan = Get-PluriBotCopyUpdatePlan -Local $clean -Gate $tracked -Trust $both -Chosen $successor
     Assert-PluriBotTrue (-not $plan.Skip -and -not $plan.EngineOnly -and -not $plan.Backup) "A tracked unedited copy did not plan a whole-file update without a backup: $($plan | ConvertTo-Json -Compress -Depth 2)"
-    $pending = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = ('f' * 64) })))
-    $untracked = [pscustomobject]@{ Tracked = $false; Backup = $true; BackupTracked = $false; State = 'x' }
-    Assert-PluriBotTrue (Get-PluriBotCopyUpdatePlan -Local $pending -Gate $untracked -Trust $trust -Chosen $script:CandidateIdentity).KeepBackup 'A pending replaced edit did not keep its backup.'
-    $editedAgain = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes ([byte[]](New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update $pending.State.Update))) -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](67) }))
-    $plan = Get-PluriBotCopyUpdatePlan -Local $editedAgain -Gate $untracked -Trust $trust -Chosen $script:CandidateIdentity
-    Assert-PluriBotTrue ($plan.Skip -and $plan.Reason.Contains('acknowledge')) 'An edit made while a replaced edit was pending could be overwritten without a backup.'
 }
 
 Invoke-PluriBotCase 'package what''s-changed box shows its record and the release notes of each half that changed' {
@@ -293,7 +285,7 @@ Invoke-PluriBotCase 'package what''s-changed box shows its record and the releas
         # The update was a whole-file Take over a local engine, as its record of the engine backup says, so it replaced no mission edit, and
         # the previous published mission differs. FromPair primes only the engine half: the copy before the update ran a local engine on an
         # unedited mission.
-        $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-" + [string]$script:CandidateIdentity.MissionVersion); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
+        $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-" + [string]$script:CandidateIdentity.MissionVersion); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
         $identity = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateDevBytes -Files $raisedMission -State (New-PluriBotStateLines -Update $update)) -Strict
         $script:PluriBotConsole = New-PluriBotSubstitutedConsole @()
         Write-PluriBotChangesBox -Identity $identity -Path $path
@@ -323,7 +315,7 @@ Invoke-PluriBotCase 'package what''s-changed box shows its record and the releas
         $text = $script:PluriBotConsole.Output -join "`n"
         Assert-PluriBotTrue (-not $text.Contains('The local package this update replaced')) "The box named an engine backup that no longer holds the local package: $text"
         # The box suppresses both sets of notes when the previous engine is unmarked and the engine version and mission hash match.
-        $same = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + '-' + [string]$identity.MissionVersion); FromMissionHash = $identity.MissionSha256; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+        $same = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + '-' + [string]$identity.MissionVersion); FromMissionHash = $identity.MissionSha256; FromSha256 = ('d' * 64) }
         $script:PluriBotConsole = New-PluriBotSubstitutedConsole @()
         Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateDevBytes -Files $raisedMission -State (New-PluriBotStateLines -Update $same)) -Strict) -Path $path
         $text = $script:PluriBotConsole.Output -join "`n"
@@ -432,7 +424,7 @@ Invoke-PluriBotCase 'package stages and adopts a later version that reads the st
     Assert-PluriBotEqual ([int]$child.version) $script:LaterVersion 'The later version was not adopted, or the re-executed child did not carry --internal-status.'
     Assert-PluriBotTrue ($child.update_pending -and -not $child.armed) 'The later version did not read the update record this version wrote.'
     $after = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
-    Assert-PluriBotTrue ($after.State.Update.FromVersion -eq $script:CandidateVersion -and $after.State.Update.FromMissionHash -ceq $script:CandidateIdentity.MissionSha256 -and -not $after.State.Update.ReplacedEdit) 'The update record is wrong.'
+    Assert-PluriBotTrue ($after.State.Update.FromVersion -eq $script:CandidateVersion -and $after.State.Update.FromMissionHash -ceq $script:CandidateIdentity.MissionSha256) 'The update record is wrong.'
     $engine = Get-PluriBotTrustMap (Read-PluriBotNotesFile -Path (Join-Path $fixture.MachineDirectory 'engine\ENGINE.md') -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker)
     Assert-PluriBotEqual $engine.EngineEntries[[int]$script:LaterVersion] $laterIdentity.EngineSha256 'The later version did not derive its own engine entry.'
     Assert-PluriBotTrue $engine.MissionEngines['dlss5'].Contains([int]$script:LaterVersion) 'The later version did not join the DLSS engine history.'
@@ -467,52 +459,6 @@ Invoke-PluriBotCase 'package real Git gate refuses a modified tracked copy witho
     Assert-PluriBotTrue ($result.Before.State -cne $result.After.State) 'A .bkp becoming tracked left the gate state unchanged.'
 }
 
-Invoke-PluriBotCase 'package update never rewrites the .bkp that a pending replaced edit owns' {
-    $kept = [Text.Encoding]::ASCII.GetBytes("the replaced edit`r`n")
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
-    foreach ($backupState in @('kept', 'changed', 'missing')) {
-        $root = Join-Path $script:ScratchRoot ('package-keep-backup-' + $backupState)
-        $game = Join-Path $root 'game'
-        New-Item -ItemType Directory -Force $game | Out-Null
-        $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
-        $backupPath = $packagePath + '.bkp'
-        [IO.File]::WriteAllBytes($packagePath, (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update $update)))
-        $backupBytes = switch ($backupState) { 'kept' { $kept } 'changed' { [Text.Encoding]::ASCII.GetBytes("something else`r`n") } default { $null } }
-        if ($null -ne $backupBytes) { [IO.File]::WriteAllBytes($backupPath, $backupBytes) }
-        Invoke-PluriBotWithLocalAppData -Path (Join-Path $root 'localappdata') -Action {
-            $trust = (New-PluriBotTrustFixture -Whole @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 }).Trust
-            $local = Read-PluriBotInstalledBootstrap -Path $packagePath -GamePath
-            $plan = Get-PluriBotCopyUpdatePlan -Local $local -Gate ([pscustomobject]@{ Tracked = $false; Backup = $true; BackupTracked = $false; State = 'x' }) -Trust $trust -Chosen $script:CandidateIdentity
-            Assert-PluriBotTrue ($plan.Backup -and $plan.KeepBackup) 'A pending replaced edit did not plan to keep its backup.'
-            # From v52 a game copy is written only under its folder's single-instance guard, as reconciliation and adoption take it.
-            $guard = if ($null -ne (Get-Command Enter-PluriBotFolderGuard -ErrorAction SilentlyContinue)) { Enter-PluriBotFolderGuard -Path $packagePath -Operation 'update' } else { $null }
-            $lock = Enter-PluriBotBootstrapLock
-            try { $null = Invoke-PluriBotGameCopyUpdate -Path $packagePath -Local $local -Chosen $script:CandidateIdentity -Plan $plan -Trust $trust }
-            finally {
-                Exit-PluriBotBootstrapLock $lock
-                if ($null -ne $guard) { Exit-PluriBotFolderGuard $guard }
-            }
-        }
-        if ($null -ne $backupBytes) { Assert-PluriBotTrue ([Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($backupPath), [byte[]]$backupBytes)) 'The .bkp a pending replaced edit owns was rewritten.' }
-        else { Assert-PluriBotTrue (-not (Test-Path -LiteralPath $backupPath)) 'A missing .bkp was recreated from a copy that does not hold the replaced edit.' }
-        $saved = $script:PluriBotConsole
-        try {
-            $script:PluriBotConsole = New-PluriBotSubstitutedConsole @()
-            Write-PluriBotChangesBox -Identity (Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($packagePath))) -Path $packagePath
-            $text = $script:PluriBotConsole.Output -join "`n"
-        }
-        finally { $script:PluriBotConsole = $saved }
-        $claim = switch ($backupState) {
-            'kept' { 'is kept as ' + $backupPath + '.' }
-            'changed' { $backupPath + ' has changed since the update and no longer holds the previous file, so the edit survives only where you saved or committed it yourself' }
-            default { 'is no longer there, so the edit survives only where you saved or committed it yourself' }
-        }
-        if ($backupState -cne 'kept') { Assert-PluriBotTrue (-not $text.Contains('is kept as')) 'The box named a .bkp that does not hold the replaced edit.' }
-        Assert-PluriBotTrue (-not $text.Contains('Git history')) 'The box pointed to Git history, which need not hold the replaced edit.'
-        Assert-PluriBotTrue $text.Contains($claim) "The box did not say where the replaced edit is: $text"
-    }
-}
-
 Invoke-PluriBotCase 'package adoption refuses the shared slot as its target' {
     $localAppData = Join-Path (Join-Path $script:ScratchRoot 'package-adopt-slot') 'localappdata'
     $store = Join-Path $localAppData 'Pluri-Bot'
@@ -545,15 +491,12 @@ Invoke-PluriBotCase 'package adoption refuses the shared slot as its target' {
 }
 
 Invoke-PluriBotCase 'package a skipped game-copy update still promotes the slot from a newer stage' {
-    $kept = [Text.Encoding]::ASCII.GetBytes("the replaced edit`r`n")
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
     $root = Join-Path $script:ScratchRoot 'package-skip-promotes-slot'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
     $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
-    $editedBytes = New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-PluriBotStateLines -Update $update)
-    [IO.File]::WriteAllBytes($packagePath, $editedBytes)
-    [IO.File]::WriteAllBytes($packagePath + '.bkp', $kept)
+    $unreadableBytes = New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State @('state_schema: 3', 'armed: false', 'mission_edited: false')
+    [IO.File]::WriteAllBytes($packagePath, $unreadableBytes)
     $localAppData = Join-Path $root 'localappdata'
     $store = Join-Path $localAppData 'Pluri-Bot'
     New-Item -ItemType Directory -Force $store | Out-Null
@@ -572,21 +515,19 @@ Invoke-PluriBotCase 'package a skipped game-copy update still promotes the slot 
         }
     }
     finally { [Console]::SetOut($priorOut) }
-    Assert-PluriBotTrue ($output.ToString().Contains('This copy was edited after an update that replaced an earlier edit') -and -not $result.Reexecute) "The game-copy update was not skipped: $output"
-    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($packagePath)) -Right $editedBytes) 'The skipped game copy was changed.'
+    Assert-PluriBotTrue ($output.ToString().Contains('this engine cannot read this copy''s STATE section') -and -not $result.Reexecute) "The game-copy update was not skipped: $output"
+    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($packagePath)) -Right $unreadableBytes) 'The skipped game copy was changed.'
+    Assert-PluriBotTrue (-not (Test-Path -LiteralPath ($packagePath + '.bkp'))) 'A skipped update wrote a .bkp.'
     Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes((Join-Path $store 'DLSS5-Bot.cmd'))) -Right $laterBytes) 'The slot was not promoted from the newer trusted stage.'
 }
 
 Invoke-PluriBotCase 'package a skipped update refuses with the full admission remedy' {
-    $kept = [Text.Encoding]::ASCII.GetBytes("the replaced edit`r`n")
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $true; BackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($kept)) }
     $root = Join-Path $script:ScratchRoot 'package-skip-admission'
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
     $packagePath = Join-Path $game 'DLSS5-Bot.cmd'
-    # A copy edited again under a pending replaced-edit record, on a machine whose trust records already reach a newer version.
-    [IO.File]::WriteAllBytes($packagePath, (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-PluriBotStateLines -Update $update)))
-    [IO.File]::WriteAllBytes($packagePath + '.bkp', $kept)
+    # A copy whose STATE section this engine cannot read, on a machine whose trust records already reach a newer version.
+    [IO.File]::WriteAllBytes($packagePath, (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State @('state_schema: 3', 'armed: false', 'mission_edited: false')))
     $laterBytes = New-PluriBotLaterVersionBytes
     $localAppData = Join-Path $root 'localappdata'
     $store = Join-Path $localAppData 'Pluri-Bot'
@@ -599,13 +540,13 @@ Invoke-PluriBotCase 'package a skipped update refuses with the full admission re
         try { $null = Invoke-PluriBotStartupReconciliation -Path $packagePath -Executing $local; return '' }
         catch [IO.InvalidDataException] { return $_.Exception.Message }
     }
-    Assert-PluriBotTrue $message.Contains('This copy was edited after an update that replaced an earlier edit') "The skipped update did not refuse with its reason: $message"
+    Assert-PluriBotTrue $message.Contains('this engine cannot read this copy''s STATE section') "The skipped update did not refuse with its reason: $message"
     Assert-PluriBotTrue $message.Contains('older than this machine''s trust records') "The skipped update did not give the full admission remedy: $message"
 }
 
 Invoke-PluriBotCase 'package box offers the release''s mission after an engine-only update, and Take keeps the edit as the .bkp' {
     $edit = [ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }
-    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
+    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
     # The update left a local engine, so the engine changed at the same engine version, and its record names the engine backup.
     $game = Join-Path $script:ScratchRoot 'package-box-engine-only'
     New-Item -ItemType Directory -Force $game | Out-Null
@@ -614,7 +555,7 @@ Invoke-PluriBotCase 'package box offers the release''s mission after an engine-o
     [IO.File]::WriteAllBytes((Get-PluriBotEngineBackupPath $path), $localPackage)
     # FromPair primes both halves: the copy before the update ran a local engine and held the edited mission the update kept. The
     # what's-changed case primes only the engine half, because its copy's mission was unedited.
-    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1'"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $null; EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
+    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1'"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); KeptMission = $true; OfferedMissionHash = $null; EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
     # Known notes for each half: the engine changed, so the box shows the engine's notes, and the kept mission is the user's own, so the
     # box never shows its notes.
     $project = $script:PackageUtf8.GetString($script:CandidateIdentity.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
@@ -657,7 +598,7 @@ Invoke-PluriBotCase 'package box offers the release''s mission after an engine-o
 
 Invoke-PluriBotCase 'package Take refuses when Git tracks the .bkp of an untracked copy' {
     $fixture = New-PluriBotGitFixture 'package-take-tracked-backup'
-    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
+    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
     $bytes = New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-PluriBotStateLines -MissionEdited $true -Update $offered)
     $backup = [Text.Encoding]::ASCII.GetBytes("a committed backup`r`n")
     [IO.File]::WriteAllBytes($fixture.Backup, $backup)
@@ -803,7 +744,7 @@ Invoke-PluriBotCase 'package an open promotion question survives another window'
 }
 
 Invoke-PluriBotCase 'package update box for an unknown published mission' {
-    $unknown = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false })))
+    $unknown = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -Update ([pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64) })))
     $saved = $script:PluriBotConsole
     try {
         $script:PluriBotConsole = New-PluriBotSubstitutedConsole @()

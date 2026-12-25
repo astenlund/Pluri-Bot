@@ -318,7 +318,7 @@ Invoke-PluriBotCase 'a local engine copy counts its mission as published only by
 Invoke-PluriBotCase 'a pending offer of the release''s mission is taken onto a local engine adopted after the update that made it' {
     # An edited copy kept its mission through an engine-only update, which offered the release's mission, and then adopted a local engine,
     # which keeps that offer; the shared AppData copy still holds the release, on the engine the local one changed.
-    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null; KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
+    $offered = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('d' * 64); KeptMission = $true; OfferedMissionHash = $script:CandidateIdentity.MissionSha256 }
     $localBytes = New-PluriBotLocalEngineBytes $script:CandidateBytes
     $local = Get-PluriBotBootstrapIdentity -Bytes $localBytes
     $updated = New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-PluriBotStateLines -MissionEdited $true -OwnRelease $script:CandidatePair -Update $offered)
@@ -355,7 +355,7 @@ Invoke-PluriBotCase 'a pending offer of the release''s mission is taken onto a l
 Invoke-PluriBotCase 'acknowledging an update on a local engine keeps the copy''s own release and its published mission, whichever choice the box takes' {
     # A local engine that recorded the release it applied, with an update waiting in the what's-changed box. If acknowledgement dropped the
     # own release, the engine would offer that release again on a copy that already applied it.
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $script:CandidateIdentity.MissionSha256; FromSha256 = ('d' * 64); ReplacedEdit = $false; BackupSha256 = $null }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $script:CandidateIdentity.MissionSha256; FromSha256 = ('d' * 64) }
     $bytes = New-PluriBotPackageVariant -Bytes (New-PluriBotLocalEngineBytes $script:CandidateBytes) -State (New-PluriBotStateLines -OwnRelease $script:CandidatePair -ReleaseMissionHash $script:CandidateIdentity.MissionSha256 -Update $update)
     $before = Get-PluriBotBootstrapIdentity -Bytes $bytes -Strict
     Assert-PluriBotTrue ($before.Mark -ceq 'local' -and $null -ne $before.State.Update -and $before.State.OwnRelease -ceq $script:CandidatePair) 'The fixture is not a local engine with an own release and a pending update.'

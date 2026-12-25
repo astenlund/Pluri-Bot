@@ -244,13 +244,14 @@ Invoke-PluriBotCase 'package mission hash follows its fixed serialization' {
 Invoke-PluriBotCase 'package state schema round trips and an empty body reads as never written' {
     $empty = ConvertFrom-PluriBotStateBody @()
     Assert-PluriBotTrue ($empty.Empty -and -not $empty.Armed -and -not $empty.MissionEdited -and $null -eq $empty.Update) 'An empty state body did not read as never written.'
-    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64); ReplacedEdit = $true; BackupSha256 = ('c' * 64) }
+    $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromMissionHash = $null; FromSha256 = ('a' * 64) }
     $lines = New-PluriBotStateLines -Armed $false -MissionEdited $true -ReplacedMissionHash ('b' * 64) -Update $update
-    Assert-PluriBotEqual ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: ' + $script:CandidateVersion + '|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: true|update_backup_sha256: ' + ('c' * 64)) 'State lines changed shape.'
+    Assert-PluriBotEqual ($lines -join '|') ('state_schema: 1|armed: false|mission_edited: true|replaced_mission_hash: ' + ('b' * 64) + '|update_from_version: ' + $script:CandidateVersion + '|update_from_sha256: ' + ('a' * 64) + '|update_replaced_edit: false') 'State lines changed shape.'
     $read = ConvertFrom-PluriBotStateBody $lines
-    Assert-PluriBotTrue ((-not $read.Empty) -and $read.MissionEdited -and $read.Update.FromVersion -eq $script:CandidateVersion -and $null -eq $read.Update.FromMissionHash -and $read.Update.ReplacedEdit -and $read.Update.BackupSha256 -ceq ('c' * 64)) 'State did not round trip.'
-    Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @($lines | Where-Object { -not $_.StartsWith('update_backup_sha256') }) } ([FormatException]) 'A replaced edit without its backup hash was accepted.' 'update_backup_sha256 must be present exactly when update_replaced_edit is true.'
-    Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @(($lines | Select-Object -SkipLast 2) + 'update_replaced_edit: false' + $lines[-1]) } ([FormatException]) 'A backup hash without a replaced edit was accepted.' 'update_backup_sha256 must be present exactly when update_replaced_edit is true.'
+    Assert-PluriBotTrue ((-not $read.Empty) -and $read.MissionEdited -and $read.Update.FromVersion -eq $script:CandidateVersion -and $null -eq $read.Update.FromMissionHash) 'State did not round trip.'
+    Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @(($lines | Select-Object -SkipLast 1) + 'update_replaced_edit: true') } ([FormatException]) 'A replaced edit was accepted.' 'update_replaced_edit must be false.'
+    Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @(($lines | Select-Object -SkipLast 1) + 'update_replaced_edit: true' + ('update_backup_sha256: ' + ('c' * 64))) } ([FormatException]) 'A complete record of a replaced edit, as engines v1 to v3 write it, was accepted.' 'Unknown state key: update_backup_sha256'
+    Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @($lines | Select-Object -SkipLast 1) } ([FormatException]) 'An update record without the line that engines v1 to v3 require was accepted.' 'Update record is incomplete.'
     Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @('state_schema: 3', 'armed: false') } ([NotSupportedException]) 'A later state schema was not reported as unknown.' 'Unknown state schema: 3'
     Assert-PluriBotThrows { ConvertFrom-PluriBotStateBody @('state_schema: 2', 'armed: false', 'mission_edited: false') } ([FormatException]) 'State schema 2 without test records was accepted.' 'State schema 2 is used exactly when test records are present.'
     Assert-PluriBotEqual ((New-PluriBotStateLines) -join '|') 'state_schema: 1|armed: false|mission_edited: false' 'A disarmed acknowledgement did not write an explicit body.'

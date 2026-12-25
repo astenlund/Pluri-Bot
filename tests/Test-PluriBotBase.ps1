@@ -504,7 +504,7 @@ try {
             $plan = Get-PluriBotCopyUpdatePlan -Local $copy -Gate $gate -Trust $trust -Chosen $release
             Assert-PluriBotTrue (-not $plan.Skip -and -not $plan.EngineOnly -and -not $plan.Backup) "The $name copy's update plan is not a whole-file update without a .bkp: $($plan | ConvertTo-Json -Compress -Depth 2)"
             $updated = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $copy -Chosen $release -Trust $trust) -Strict
-            Assert-PluriBotTrue ($updated.PublishedSha256 -ceq $release.PublishedSha256 -and -not $updated.State.MissionEdited -and -not $updated.State.Update.ReplacedEdit -and $updated.State.Update.FromMissionHash -ceq $release.MissionSha256) "The $name copy did not take the release whole as an unedited copy."
+            Assert-PluriBotTrue ($updated.PublishedSha256 -ceq $release.PublishedSha256 -and -not $updated.State.MissionEdited -and $updated.State.Update.FromMissionHash -ceq $release.MissionSha256) "The $name copy did not take the release whole as an unedited copy."
         }
 
         # A copy whose mission differs from the release's still keeps it, takes only the engine and is offered the release's mission.
