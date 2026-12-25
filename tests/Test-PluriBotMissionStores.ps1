@@ -252,9 +252,9 @@ Invoke-PluriBotCase 'mission stores launch a plain mission with one granted fold
     Assert-PluriBotEqual $run.ExitCode 0 "The session failed: $($run.StandardOutput) $($run.StandardError)"
     $grant = Join-Path $fixture.MachineDirectory 'missions\note-taker'
     $arguments = [IO.File]::ReadAllText($argsPath)
-    Assert-PluriBotEqual ([regex]::Matches($arguments, '--add-dir ')).Count 1 "The launch did not grant exactly one directory: $arguments"
+    Assert-PluriBotEqual ([regex]::Matches($arguments, '"--add-dir" ')).Count 1 "The launch did not grant exactly one directory: $arguments"
     Assert-PluriBotTrue ($arguments.Contains($grant)) "The launch did not grant the mission folder: $arguments"
-    Assert-PluriBotTrue (-not $arguments.Contains('--add-dir "' + $fixture.MachineDirectory + '"')) 'The launch granted the whole state folder.'
+    Assert-PluriBotTrue (-not $arguments.Contains('"--add-dir" "' + $fixture.MachineDirectory + '"')) 'The launch granted the whole state folder.'
     $text = Read-PluriBotPromptCapture $capture
     Assert-PluriBotTrue ($text.Contains('Mission memory stores.') -and $text.Contains((Join-Path $grant 'MACHINE.md')) -and $text.Contains((Join-Path $fixture.Game 'note-taker.notes.md'))) "The prompt did not list the stores: $text"
     Assert-PluriBotTrue ((Test-Path -LiteralPath (Join-Path $grant 'MACHINE.md')) -and (Test-Path -LiteralPath (Join-Path $fixture.Game 'note-taker.notes.md'))) 'The stores were not seeded.'
@@ -277,7 +277,7 @@ Invoke-PluriBotCase 'mission stores launch a plain mission with one granted fold
     $alone = New-PluriBotStoreLaunchFixture -Name 'mission-stores-target-only' -Bytes (New-PluriBotFreeFormPackageBytes -Stores '{"target":"free-form"}') -StubBody @($script:StoreArgsStubLine)
     $aloneArgs = Join-Path $alone.Root 'args.txt'
     Assert-PluriBotEqual (Invoke-PluriBotStoreExecute -Fixture $alone -Environment @{ PLURI_BOT_TEST_ARGS_PATH = $aloneArgs }).ExitCode 0 'The target-only session failed.'
-    Assert-PluriBotTrue ([IO.File]::ReadAllText($aloneArgs) -match '--add-dir "?[^"]*pluri-bot-agent-sections-[0-9a-f]{32}') 'A target-only mission lost its launch folder grant.'
+    Assert-PluriBotTrue ([IO.File]::ReadAllText($aloneArgs) -match '"--add-dir" "[^"]*pluri-bot-agent-sections-[0-9a-f]{32}') 'A target-only mission lost its launch folder grant.'
     # A session with a command-line task seeds the stores too.
     $tasked = New-PluriBotStoreLaunchFixture -Name 'mission-stores-plain-task' -Bytes (New-PluriBotFreeFormPackageBytes -Stores '{"target":"free-form","machine":"free-form"}')
     $run = Invoke-PluriBotStoreExecute -Fixture $tasked -Task @('just look around')

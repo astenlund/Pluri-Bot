@@ -163,7 +163,7 @@ Invoke-PluriBotCase 'host-model omitted model delegates to each host' {
 }
 
 Invoke-PluriBotCase 'host-model wrapper transports flags with prompt-file and renamed host variable' {
-    $fixture = New-PluriBotIsolatedLaunchFixture -Name 'host-model-wrapper' -StubBody @('echo %3 %4> "%PLURI_BOT_TEST_MODEL_OUTPUT%"', 'exit /b 0')
+    $fixture = New-PluriBotIsolatedLaunchFixture -Name 'host-model-wrapper' -StubBody @('echo %~3 %~4>"%PLURI_BOT_TEST_MODEL_OUTPUT%"', 'exit /b 0')
     $null = Set-PluriBotFixtureArmed $fixture
     $outputPath = Join-Path $fixture.Root 'model.txt'
     $promptFile = Join-Path $fixture.Root 'task.txt'

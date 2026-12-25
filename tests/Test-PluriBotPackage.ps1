@@ -595,8 +595,8 @@ Invoke-PluriBotCase 'package plain mission asks before trust and launches with o
     Assert-PluriBotEqual $run.ExitCode 0 "The plain session failed: $($run.StandardOutput) $($run.StandardError)"
     Assert-PluriBotEqual ([IO.File]::ReadAllText($cwdPath).Trim()) ([IO.Path]::GetFullPath($fixture.Game)) 'The plain session did not start its agent in the package directory.'
     $arguments = [IO.File]::ReadAllText($argsPath)
-    Assert-PluriBotTrue ($arguments -match '--add-dir "?([^"]*pluri-bot-agent-sections-[0-9a-f]{32})') 'The plain session was not granted its own launch folder.'
-    Assert-PluriBotTrue (-not $arguments.Contains('--add-dir "' + $fixture.MachineDirectory + '"') -and -not $arguments.Contains('--add-dir ' + $fixture.MachineDirectory + ' ')) 'The plain session was granted the machine directory.'
+    Assert-PluriBotTrue ($arguments -match '"--add-dir" "([^"]*pluri-bot-agent-sections-[0-9a-f]{32})') 'The plain session was not granted its own launch folder.'
+    Assert-PluriBotTrue (-not $arguments.Contains('"--add-dir" "' + $fixture.MachineDirectory + '"')) 'The plain session was granted the machine directory.'
     Assert-PluriBotTrue (-not (Test-Path -LiteralPath $fixture.GameNotesPath)) 'A plain session wrote game notes.'
     Assert-PluriBotTrue (-not (Test-Path -LiteralPath (Join-Path $fixture.MachineDirectory 'DLSS5-Bot.cmd'))) 'A plain session wrote the shared slot.'
     Assert-PluriBotTrue (-not (Get-PluriBotLaunchStatus $fixture).armed) 'A successful plain run did not disarm a mission that is not rerunnable.'

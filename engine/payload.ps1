@@ -1715,7 +1715,7 @@ public static class PluriBotFileNative
 '@
 }
 
-$script:PluriBotEngineVersion = 3
+$script:PluriBotEngineVersion = 4
 # The version declarations and the build mark. Both declarations name the engine version; the optional mark line, directly after the
 # batch declaration, sets the dev or local mark and lies outside the hashed engine text. A file with the legacy batch declaration is a
 # legacy package, which this engine refuses.
@@ -6486,7 +6486,8 @@ function New-PluriBotHiddenProcessStartInfo {
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    if (Test-PluriBotBatchCommand $FilePath) { $info.Environment[$script:PluriBotBatchPercentVariable] = '%' }
+    Set-PluriBotProcessArguments -Info $info -Arguments $Arguments
 
     return $info
 }
@@ -7164,7 +7165,27 @@ function ConvertTo-PluriBotBatchArgument {
 
     # cmd.exe expands a defined %NAME% even inside quotes. Each % becomes a variable holding %, which its single expansion pass restores;
     # a shim that re-expands %* through CALL would undo this, and npm cmd shims do not.
-    return $Argument.Replace('%', '%' + $script:PluriBotBatchPercentVariable + '%')
+    $guarded = $Argument.Replace('%', '%' + $script:PluriBotBatchPercentVariable + '%')
+    # Outside quotes, cmd.exe ends the command at an & and drops a ^, both of which a folder name can hold, and an npm shim passes its
+    # arguments through cmd.exe a second time. So every argument is quoted, with the backslashes before a quote doubled as programs read them.
+    $escaped = [regex]::Replace($guarded, '(\\*)"', '$1$1\"')
+
+    return '"' + [regex]::Replace($escaped, '(\\+)\z', '$1$1') + '"'
+}
+
+function Test-PluriBotBatchCommand {
+    param([Parameter(Mandatory)][string]$Command)
+
+    return $Command.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Set-PluriBotProcessArguments {
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$Info, [AllowEmptyCollection()][string[]]$Arguments)
+
+    # ArgumentList quotes only an argument that is empty or holds whitespace or a quote, which is not enough for cmd.exe. The process of a
+    # batch command also needs the percent variable, which the caller sets.
+    if (Test-PluriBotBatchCommand $Info.FileName) { $Info.Arguments = [string]::Join(' ', @($Arguments | ForEach-Object { ConvertTo-PluriBotBatchArgument $_ })) }
+    else { foreach ($argument in $Arguments) { $Info.ArgumentList.Add($argument) } }
 }
 
 function Invoke-PluriBotInteractiveAgent {
@@ -7199,13 +7220,13 @@ function Invoke-PluriBotInteractiveAgent {
         }
         $written.Add([pscustomobject]@{ Snapshot = (Write-PluriBotGuardedNewFile -Path $promptPath -Bytes $bytes); Bytes = $bytes })
         $script:PluriBotAgentPromptWritten = $true
-        $batchAgent = $Agent.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)
+        $batchAgent = Test-PluriBotBatchCommand $Agent
         $block = if ($null -ne $script:PluriBotChannel) { Get-PluriBotNotificationBlock -BootstrapPath $SelfPath -Channel $script:PluriBotChannel } else { '' }
         $instruction = Get-PluriBotAgentInstruction -PromptPath $promptPath -NotificationBlock $block -BatchAgent:$batchAgent
         $info = [Diagnostics.ProcessStartInfo]::new($Agent)
         $info.WorkingDirectory = (Get-Location).ProviderPath
         $info.UseShellExecute = $batchAgent
-        foreach ($argument in @($PrefixArguments) + @($instruction)) { $info.ArgumentList.Add($(if ($batchAgent) { ConvertTo-PluriBotBatchArgument $argument } else { $argument })) }
+        Set-PluriBotProcessArguments -Info $info -Arguments (@($PrefixArguments) + @($instruction))
         # ShellExecute cannot take a per-process environment, so the percent variable is set in this process around the launch and restored after it.
         # The agent and its descendants keep the inherited copy.
         $priorPercent = [Environment]::GetEnvironmentVariable($script:PluriBotBatchPercentVariable, 'Process')
@@ -8548,6 +8569,9 @@ $script:PluriBotReleaseNotesByVersion = [ordered]@{
         'After an update, the what''s-changed box no longer asks you to review a changed mission when your edited copy already held the release''s mission.'
         'The engine now sees that Git tracks a copy, its backups and the game notes after you rename the file or its folder to another letter case outside Git. Before, an update could replace or back up such a copy as if Git did not track it, and a launch could refuse a trusted copy that arming had changed.'
         'When an update skips engine versions, the what''s-changed box now shows the release notes of each engine version since the one the copy ran before, each under its own version. Before, it showed only the notes of the newest engine.'
+    )
+    4 = @(
+        'A launch now passes a folder whose path holds an ampersand or a caret, such as C:\R&D\Game, unchanged to an AI host that is a .cmd file. Before, unless the path also held a space, an ampersand cut the command there, so the AI host got no prompt and Windows tried to run the rest of the path as a command, and a caret was dropped from the path.'
     )
 }
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.

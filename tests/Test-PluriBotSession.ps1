@@ -1996,7 +1996,7 @@ Invoke-PluriBotCase 'agent instruction stays one line for batch agents' {
     $native = Get-PluriBotAgentInstruction -PromptPath 'C:\x\pluri-bot-agent-prompt-1.md' -NotificationBlock $block
     Assert-PluriBotTrue $native.StartsWith($block + "`r`nRead the complete UTF-8 file", [StringComparison]::Ordinal) 'Native agent instruction changed its multi-line form.'
     Assert-PluriBotTrue (Get-PluriBotAgentInstruction -PromptPath 'C:\x\p.md').StartsWith("Read the complete UTF-8 file 'C:\x\p.md'", [StringComparison]::Ordinal) 'Instruction without a notification block changed.'
-    Assert-PluriBotEqual (ConvertTo-PluriBotBatchArgument 'C:\x\%USERNAME%\100%.md') 'C:\x\%PLURI_BOT_PERCENT%USERNAME%PLURI_BOT_PERCENT%\100%PLURI_BOT_PERCENT%.md' 'Batch argument did not guard every percent sign.'
+    Assert-PluriBotEqual (ConvertTo-PluriBotBatchArgument 'C:\x\%USERNAME%\100%.md') '"C:\x\%PLURI_BOT_PERCENT%USERNAME%PLURI_BOT_PERCENT%\100%PLURI_BOT_PERCENT%.md"' 'Batch argument did not guard every percent sign.'
 }
 
 Invoke-PluriBotCase 'batch agent receives percent paths unexpanded' {
@@ -2016,7 +2016,7 @@ Invoke-PluriBotCase 'batch agent receives percent paths unexpanded' {
             Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments @('--add-dir', $prefixDirectory) -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
             Assert-PluriBotEqual $exitCode 0 'Percent-path agent fixture exited nonzero.'
             $line = [IO.File]::ReadAllText($received)
-            Assert-PluriBotTrue ($line.StartsWith('--add-dir ', [StringComparison]::Ordinal) -and $line.Contains($prefixDirectory, [StringComparison]::Ordinal)) 'Batch agent received an altered prefix argument.'
+            Assert-PluriBotTrue ($line.StartsWith('"--add-dir" ', [StringComparison]::Ordinal) -and $line.Contains($prefixDirectory, [StringComparison]::Ordinal)) 'Batch agent received an altered prefix argument.'
             Assert-PluriBotTrue $line.Contains("file '$promptDirectory\pluri-bot-agent-prompt-", [StringComparison]::Ordinal) 'Batch agent received an altered prompt path.'
             Assert-PluriBotEqual ([Environment]::GetEnvironmentVariable('PLURI_BOT_PERCENT', 'Process')) $existing 'Percent variable was not restored after the agent launch.'
         }
@@ -2025,6 +2025,32 @@ Invoke-PluriBotCase 'batch agent receives percent paths unexpanded' {
         [Environment]::SetEnvironmentVariable('PLURI_BOT_PERCENT', $(if ($null -eq $priorPercent) { [NullString]::Value } else { $priorPercent }), 'Process')
         Remove-Item -LiteralPath Env:PLURI_BOT_TEST_DEFINED -ErrorAction SilentlyContinue
     }
+}
+
+Invoke-PluriBotCase 'batch agent receives folder names that hold cmd operators unchanged' {
+    $root = Join-Path $script:ScratchRoot 'agent-operator-path'
+    $promptDirectory = Join-Path $root 'R&D^x\prompts'
+    New-Item -ItemType Directory -Force $root | Out-Null
+    $dump = Join-Path $root 'Dump-Arguments.ps1'
+    $received = Join-Path $root 'received.txt'
+    # The generated files name each other by their own folder, so no character of the scratch path can break them.
+    [IO.File]::WriteAllText($dump, '[IO.File]::WriteAllLines((Join-Path $PSScriptRoot ''received.txt''), [string[]]$args)', [Text.ASCIIEncoding]::new())
+    # Like an npm shim, the stub passes its arguments on, so cmd.exe reads them twice.
+    $agent = Join-Path $root 'shim.cmd'
+    [IO.File]::WriteAllText($agent, ('@echo off' + [char]13 + [char]10 + 'pwsh -NoProfile -File "%~dp0Dump-Arguments.ps1" %*' + [char]13 + [char]10 + 'exit /b %ERRORLEVEL%' + [char]13 + [char]10), [Text.ASCIIEncoding]::new())
+    $folders = @('C:\R&D\Game', 'C:\R^D\Game', 'C:\R&D ^x\Game', 'C:\R&D\', 'C:\R&D x\', 'C:\(a),b;c=d!e\Game', 'C:\%USERNAME%&x\Game')
+    $prefix = [string[]]@(@($folders | ForEach-Object { '--add-dir'; $_ }) + @('--config', 'model_reasoning_effort="high"'))
+    $exitCode = -1
+    Invoke-PluriBotInteractiveAgent -Agent $agent -PrefixArguments $prefix -Prompt 'fixture prompt' -PromptDirectory $promptDirectory -ExitCode ([ref]$exitCode)
+    Assert-PluriBotEqual $exitCode 0 'The operator-path agent fixture exited nonzero.'
+    $arguments = [IO.File]::ReadAllLines($received)
+    Assert-PluriBotEqual (@($arguments | Select-Object -SkipLast 1) -join '|') ($prefix -join '|') 'A batch agent received altered arguments.'
+    Assert-PluriBotTrue $arguments[-1].Contains("file '$promptDirectory\pluri-bot-agent-prompt-", [StringComparison]::Ordinal) 'A batch agent received an altered prompt path.'
+    # The hidden launches, such as the account check, start the same agent through their own start info.
+    Remove-Item -LiteralPath $received
+    $result = Invoke-PluriBotBoundedCapture -FilePath $agent -Arguments $prefix -TimeoutMilliseconds 30000 -NoInput
+    Assert-PluriBotTrue (-not $result.TimedOut -and $result.ExitCode -eq 0) 'The operator-path agent fixture failed in a hidden launch.'
+    Assert-PluriBotEqual ([IO.File]::ReadAllLines($received) -join '|') ($prefix -join '|') 'A hidden launch of a batch agent passed altered arguments.'
 }
 
 Invoke-PluriBotCase 'native agent receives percent paths unguarded' {
@@ -2074,11 +2100,12 @@ Invoke-PluriBotCase 'agent launch arguments expose machine root' {
         $env:PLURI_BOT_TEST_ARGUMENT_CAPTURE = $priorCapture
     }
     Assert-PluriBotEqual $exitCode 0 'Claude argument-capture stub exited nonzero.'
-    $captured = @([IO.File]::ReadAllLines($capturePath))
+    # The stub echoes each argument with its quotes, which keep cmd.exe from reading an operator in the scratch path.
+    $captured = @([IO.File]::ReadAllLines($capturePath) | ForEach-Object { $_.Trim('"') })
     Assert-PluriBotEqual $captured[0] '--add-dir' 'Claude add-dir option changed.'
-    Assert-PluriBotEqual $captured[1].Trim('"') $machineDirectory 'Claude received the wrong added directory.'
+    Assert-PluriBotEqual $captured[1] $machineDirectory 'Claude received the wrong added directory.'
     Assert-PluriBotEqual $captured[2] '--' 'Claude option terminator was not passed as the seventh argument.'
-    Assert-PluriBotTrue $captured[3].Trim('"').StartsWith('Read the complete UTF-8 file', [StringComparison]::Ordinal) 'Claude initial prompt was not positional after the terminator.'
+    Assert-PluriBotTrue $captured[3].StartsWith('Read the complete UTF-8 file', [StringComparison]::Ordinal) 'Claude initial prompt was not positional after the terminator.'
 }
 
 Invoke-PluriBotCase 'startup reconciles bootstrap trust before updater work' {

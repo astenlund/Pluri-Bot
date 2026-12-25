@@ -353,6 +353,7 @@ Invoke-PluriBotCase 'configure account check branches' {
     $root = Join-Path $script:ScratchRoot 'configure-account'
     $check = { param($Body) Get-PluriBotTestRefusal { Assert-PluriBotClaudeAccount -Command (New-PluriBotClaudeAuthStub -Directory $root -Body $Body) -Account 'person@example.com' -Source 'machine config' } }
     Assert-PluriBotEqual (& $check @('echo {"loggedIn":true,"email":"Person@Example.COM"}')) '' 'A matching account ignoring case was refused.'
+    Assert-PluriBotEqual (& $check @('if not %1%2%3=="auth""status""--json" exit /b 9', 'echo {"loggedIn":true,"email":"person@example.com"}')) '' 'The account check did not quote each argument for a batch host.'
     foreach ($case in @(
         @(@('echo {"loggedIn":true,"email":"other@example.com"}'), 'signed in as other@example.com'),
         @(@('echo {"loggedIn":false}'), 'not signed in'),
@@ -644,7 +645,7 @@ Invoke-PluriBotCase 'configure launches apply the approval mode and the account 
         'echo {"loggedIn":true,"email":"%PLURI_BOT_TEST_EMAIL%"}',
         'exit /b 0',
         ')',
-        'echo %5 %6>>"%PLURI_BOT_TEST_ARGS_PATH%"'
+        'echo %~5 %~6>>"%PLURI_BOT_TEST_ARGS_PATH%"'
     )
     [IO.File]::WriteAllBytes($fixture.Updater, (New-PluriBotProjectJsonBytes -ProjectJson '{"mission_id":"dlss5","rerun":true,"approval_mode":"manual"}'))
     # The variant is no recorded release, so its engine is trusted as a copy edited from one would have it.
