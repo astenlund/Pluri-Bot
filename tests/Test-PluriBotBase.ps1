@@ -93,8 +93,8 @@ function New-PluriBotReleaseToolsFixture {
 function New-PluriBotReleaseRecordText {
     param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][string]$Tag, [hashtable]$Change = @{})
 
-    # The release record of $Tag that the author commits before tagging, as records/releases/README.md describes it, naming the hashes of
-    # the fixture's engine file and base, with each field of $Change put in place of its value.
+    # The release record of $Tag, as records/releases/README.md describes it, naming the hashes of the fixture's engine file and base, with
+    # each field of $Change put in place of its value.
     $hash = { param($Name) [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $Fixture.Build $Name)))) }
     $record = [ordered]@{ schema = 1; tag = $Tag; engine_version = [int]$Tag.Substring(1); engine_sha256 = (& $hash 'engine.cmd'); base_sha256 = (& $hash 'Pluri-Bot.cmd'); commit = $null; outcomes = [ordered]@{}; superseded = $null }
     foreach ($key in $Change.Keys) { $record[$key] = $Change[$key] }
@@ -147,6 +147,60 @@ function New-PluriBotReleaseListingAnswer {
     $page = @($Releases | ForEach-Object { [ordered]@{ tag_name = $_.tag; draft = $_.draft; assets = @($_.assets | ForEach-Object { [ordered]@{ name = $_ } }) } })
 
     return ConvertTo-Json -InputObject $page -Depth 5 -Compress -AsArray
+}
+
+function New-PluriBotCandidateFixture {
+    param([Parameter(Mandatory=$true)][string]$Name)
+
+    # The release tools fixture as a clone of a bare origin: main at a base commit, and the branch r/v7 one commit ahead of it, checked out
+    # and built as the release kind. The origin is a real repository, so the pushes, their atomicity and their leases are Git's own.
+    $fixture = New-PluriBotReleaseToolsFixture -Name $Name
+    $root = $fixture.Root
+    $origin = Join-Path $script:ScratchRoot ($Name + '-origin.git')
+    $null = & git init -q --bare $origin
+    # A hooks folder that the machine's global Git configuration names would otherwise replace the origin's own.
+    $null = & git -C $origin config core.hooksPath (Join-Path $origin 'hooks')
+    $null = & git -C $root init -q
+    $hooks = Join-Path $root 'no-hooks'
+    $null = New-Item -ItemType Directory -Force $hooks, (Join-Path $root 'engine'), (Join-Path $root 'records\releases')
+    foreach ($setting in @(@('core.hooksPath', $hooks), @('core.autocrlf', 'false'), @('commit.gpgsign', 'false'), @('user.name', 'fixture'), @('user.email', 'fixture@example.invalid'), @('remote.origin.url', $origin))) { $null = & git -C $root config $setting[0] $setting[1] }
+    $git = { param([string[]]$Arguments) $text = (& git -C $root @Arguments 2>&1 | Out-String).Trim(); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text }.GetNewClosure()
+    # A commit on top of a parent that adds one file, written without touching the checkout.
+    $commit = {
+        param([string]$Parent, [string]$File)
+
+        $blob = & $git @('hash-object', '-w', (Join-Path $root 'engine\wrapper.cmd'))
+        $env:GIT_INDEX_FILE = Join-Path $root 'plan-index'
+        try {
+            $null = & $git @('read-tree', $Parent)
+            $null = & $git @('update-index', '--add', '--cacheinfo', "100644,$blob,$File")
+            $tree = & $git @('write-tree')
+        }
+        finally { Remove-Item -LiteralPath Env:GIT_INDEX_FILE }
+
+        return & $git @('commit-tree', $tree, '-p', $Parent, '-m', $File)
+    }.GetNewClosure()
+    $remote = { param([string]$Ref) @((& $git @('ls-remote', 'origin', $Ref)) -split '\s+')[0] }.GetNewClosure()
+    $record = { param([string]$Commit) & $git @('show', ($Commit + ':records/releases/v7.json')) | ConvertFrom-Json -DateKind String }.GetNewClosure()
+    [IO.File]::WriteAllText((Join-Path $root '.gitignore'), "/build/`n/stub/`n/no-hooks/`n/release-records/`n/plan-*`n")
+    [IO.File]::WriteAllText((Join-Path $root 'records\releases\v6.json'), "{}`r`n")
+    $commits = foreach ($version in @(6, 7)) {
+        [IO.File]::WriteAllText((Join-Path $root 'engine\wrapper.cmd'), "rem PLURI_BOT_ENGINE_VERSION=$version`r`n")
+        [IO.File]::WriteAllText((Join-Path $root 'engine\payload.ps1'), "`$script:PluriBotEngineVersion = $version`r`n")
+        $null = & $git @('add', '-A')
+        $null = & $git @('commit', '--quiet', '-m', "engine $version")
+        & $git @('rev-parse', 'HEAD')
+    }
+    $null = & $git @('checkout', '--quiet', '--detach', $commits[1])
+    $null = & $git @('push', '--quiet', 'origin', ($commits[0] + ':refs/heads/main'), ($commits[1] + ':refs/heads/r/v7'))
+    $hash = { param([string]$File) [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $fixture.Build $File)))) }
+    $hashes = @{ engine_sha256 = (& $hash 'engine.cmd'); base_sha256 = (& $hash 'Pluri-Bot.cmd') }
+    Write-PluriBotReleaseBuildRecord -Fixture $fixture -Tag 'v7' -Change $hashes
+
+    return [pscustomobject]@{
+        Root = $root; Stub = $fixture.Stub; Build = $fixture.Build; Origin = $origin; Base = $commits[0]; Candidate = $commits[1]
+        EngineSha256 = $hashes.engine_sha256; BaseSha256 = $hashes.base_sha256; Git = $git; Commit = $commit; Remote = $remote; Record = $record
+    }
 }
 
 $script:DlssFixturePath = Join-Path $PSScriptRoot 'fixtures\dlss5-mission'
@@ -809,6 +863,10 @@ try {
         Assert-PluriBotEqual $LASTEXITCODE 3 'The wrapper did not pass on the suite''s exit code.'
         Assert-PluriBotTrue (Test-Path -LiteralPath $started) 'The stub suite left no sign that it started.'
         Assert-PluriBotTrue ((Get-Content -LiteralPath $output -Raw).Contains('stub ran with base.cmd')) 'The wrapper did not write the suite''s output to its output file.'
+        # A stub that takes no limits ran above, so the wrapper adds them only when its caller names them.
+        [IO.File]::WriteAllText($stub, "param([string]`$UpdaterPath, [int]`$Workers, [int]`$Minutes)`r`n""workers `$Workers minutes `$Minutes""`r`n")
+        $null = & pwsh -NoProfile -File $wrapper -UpdaterPath 'base.cmd' -OutputPath $output -Suite $stub -Workers 4 -Minutes 120 2>&1
+        Assert-PluriBotTrue ((Get-Content -LiteralPath $output -Raw).Contains('workers 4 minutes 120')) 'The wrapper did not pass the number of workers and the time limit on.'
     }
 
     Invoke-PluriBotCase 'suite runner adds up its parts, keeps every failure, fails a part that ends without a verdict or runs too long, and names a filtered run partial' {
@@ -1005,6 +1063,9 @@ try {
         $foreignFiles['Pluri-Bot.cmd'] = $other
         $foreign = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; files = $foreignFiles })
         Assert-PluriBotTrue ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another Pluri-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another base: $($foreign.Text)"
+        # An upload that GitHub cut off leaves a file in the listing that cannot be downloaded.
+        $cut = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; exit = 1 })
+        Assert-PluriBotTrue ($cut.ExitCode -ne 0 -and $cut.Text.Contains('an upload may have been cut off: remove the draft') -and @(& $writes $cut).Count -eq 0) "The rerun did not say how to go on from a draft whose files cannot be read: $($cut.Text)"
         # Two releases with the tag, or a published one, stop before anything is read or written.
         $twice = & $run (@(& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names }, [pscustomobject]@{ tag = $tag; draft = $true; assets = @() })) + $succeed)
         Assert-PluriBotTrue ($twice.ExitCode -ne 0 -and $twice.Text.Contains("2 releases carry the tag $tag")) "The rerun did not stop over two drafts: $($twice.Text)"
@@ -1069,7 +1130,7 @@ try {
     }
 
     Invoke-PluriBotCase 'publication publishes only a draft that passes the release checks and reads back through a scratch folder, keeping a passing or failing readback over a failed retry' {
-        # Each run is the author's publication step, first or retry, with the stub answering the record at the tag, whether the release is a
+        # Each run is the workflow's publication step, first or retry, with the stub answering the record at the tag, whether the release is a
         # draft, the listing the release checks read and the release's files.
         $fixture = New-PluriBotReleaseToolsFixture -Name 'release-publication'
         $tag = 'v7'
@@ -1106,12 +1167,27 @@ try {
         Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'The publication did not record a passing readback.'
         Assert-PluriBotEqual (& $readbackOf $records) $all 'The readback folder does not hold the four verified files.'
         Assert-PluriBotEqual (& $scratchOf $records) 0 'The publication left its scratch folder behind.'
+        # Windows refuses the scratch folder of the readback after the publication, so the outcome holds the publication without a readback.
+        $records = Join-Path $fixture.Root 'records-no-scratch'
+        $folder = & $folderOf $records
+        $null = New-Item -ItemType Directory -Force $folder
+        $account = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $null = & icacls $folder /deny ('*' + $account + ':(AD)')
+        Assert-PluriBotEqual $LASTEXITCODE 0 'The records folder could not be set to refuse new folders.'
+        try { $noScratch = & $run $records @($record, (& $view $true), $listing, (& $draftFiles $built), $edit, (& $readbackFiles $built)) }
+        finally { $null = & icacls $folder /remove:d ('*' + $account) }
+        Assert-PluriBotTrue ($noScratch.ExitCode -ne 0 -and $noScratch.Text.Contains('.readback-') -and @(& $edits $noScratch).Count -eq 1) "The publication did not stop over the refused scratch folder after publishing: $($noScratch.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $records) 'unanswered' 'A readback that could not start left the publication unrecorded.'
         # A draft whose files the release checks refuse is never published.
         $records = Join-Path $fixture.Root 'records-refused'
         $refused = & $run $records @($record, (& $view $true), $listing, (& $draftFiles $foreign), $edit, (& $readbackFiles $built))
         Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains("The release checks refused the draft $tag.")) "The publication did not stop over a draft the checks refuse: $($refused.Text)"
         Assert-PluriBotEqual ((& $edits $refused) -join ' | ') '' 'The publication published a draft the checks refused.'
         Assert-PluriBotEqual (& $outcomeOf $records) 'none' 'The publication recorded a readback of a draft it did not publish.'
+        # Publishing a draft publishes every file it holds, so a file beside the four checked ones stops it.
+        $extra = @{ match = $listing.match; stdout = (New-PluriBotReleaseListingAnswer -Releases @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names + 'notes.txt' })) }
+        $attached = & $run $records @($record, (& $view $true), $extra, (& $draftFiles $built), $edit, (& $readbackFiles $built))
+        Assert-PluriBotTrue ($attached.ExitCode -ne 0 -and $attached.Text.Contains('The draft does not hold exactly the four release files') -and @(& $edits $attached).Count -eq 0) "The publication did not stop over a draft with another file: $($attached.Text)"
         # A published release whose readback download fails records that GitHub did not answer, and a retry reads it back without publishing again.
         $records = Join-Path $fixture.Root 'records-retry'
         $unanswered = & $run $records @($record, (& $view $false), $readbackFails)
@@ -1148,6 +1224,20 @@ try {
         Assert-PluriBotEqual (& $outcomeOf $records) 'fail' 'A published file that differs was not recorded as a failed readback.'
         Assert-PluriBotEqual (& $readbackOf $records) '' 'A failed readback moved files into the readback folder.'
         Assert-PluriBotEqual (& $scratchOf $records) 0 'A failed readback left its scratch folder behind.'
+        # So does a published release that lacks a file.
+        $partial = $built.Clone()
+        $partial.Remove('Pluri-Bot.cmd')
+        $lacking = Join-Path $fixture.Root 'records-lacking'
+        $null = & $run $lacking @($record, (& $view $false), (& $readbackFiles $partial))
+        Assert-PluriBotEqual (& $outcomeOf $lacking) 'fail' 'A missing published file was not recorded as a failed readback.'
+        # Only the comparison decides, so a matching file that this machine cannot save leaves the pass.
+        $local = Join-Path $fixture.Root 'records-local'
+        $null = New-Item -ItemType Directory -Path (& $folderOf $local)
+        [IO.File]::WriteAllText((Join-Path (& $folderOf $local) 'readback'), 'not a folder')
+        $unsaved = & $run $local @($record, (& $view $false), (& $readbackFiles $built))
+        Assert-PluriBotTrue ($unsaved.ExitCode -ne 0 -and -not $unsaved.Text.Contains('The readback of')) "The readback did not stop over a file that it could not save: $($unsaved.Text)"
+        Assert-PluriBotEqual (& $outcomeOf $local) 'pass' 'A file that could not be saved was recorded as a finding about the release.'
+        Assert-PluriBotEqual (& $scratchOf $local) 0 'A file that could not be saved left the scratch folder behind.'
         # A later failed download keeps the failing readback with the hashes it found, so the evidence that the release is bad survives.
         $failingRecord = [IO.File]::ReadAllText((Join-Path (& $folderOf $records) 'publication.json'))
         $failedDownload = & $run $records @($record, (& $view $false), $readbackFails)
@@ -1159,6 +1249,288 @@ try {
         Assert-PluriBotTrue ($passedLater.ExitCode -eq 0 -and $passedLater.Text.Contains('readback pass')) "A matching download after a failing readback did not pass: $($passedLater.Text)"
         Assert-PluriBotEqual (& $outcomeOf $records) 'pass' 'A matching download did not replace the failing readback.'
         Assert-PluriBotEqual (& $readbackOf $records) $all 'A matching download after a failing readback did not keep the four verified files.'
+    }
+
+    Invoke-PluriBotCase 'release candidate check passes a branch that can become its release and refuses each other branch for its own reason' {
+        $fixture = New-PluriBotCandidateFixture -Name 'candidate-check'
+        $listing = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'
+        $published = { param([string]$Tag) @{ match = $listing; stdout = (New-PluriBotReleaseListingAnswer -Releases @([pscustomobject]@{ tag = $Tag; draft = $false; assets = @() })) } }
+        $check = { param([string]$Branch, [string]$Commit, [object[]]$Rules) Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Test-ReleaseCandidate.ps1' -Arguments @('-Branch', $Branch, '-Commit', $Commit) -Rules $Rules }
+        $passed = & $check 'r/v7' $fixture.Candidate @(& $published 'v6')
+        Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.Text.Contains("r/v7 at $($fixture.Candidate) can become release v7.")) "A releasable candidate was refused: $($passed.Text)"
+        $refused = {
+            param([string]$What, [string]$Reason, $Result)
+
+            Assert-PluriBotTrue ($Result.ExitCode -ne 0 -and $Result.Text.Contains($Reason)) "The check did not refuse $What for its reason: $($Result.Text)"
+        }
+        & $refused 'a branch without a version' 'Not a release candidate branch: r/next' (& $check 'r/next' $fixture.Candidate @(& $published 'v6'))
+        & $refused 'another version than the engine declares' 'does not declare engine version 8, which the branch r/v8 names' (& $check 'r/v8' $fixture.Candidate @(& $published 'v6'))
+        & $refused 'a checkout of another commit' "not the candidate $($fixture.Base)" (& $check 'r/v7' $fixture.Base @(& $published 'v6'))
+        & $refused 'a published version' 'is not higher than every published engine release' (& $check 'r/v7' $fixture.Candidate @(& $published 'v7'))
+        & $refused 'an unreadable listing' 'release listing could not be read' (& $check 'r/v7' $fixture.Candidate @(@{ match = $listing; exit = 1 }))
+        # A declaration that only one of the two source files carries.
+        $payload = Join-Path $fixture.Root 'engine\payload.ps1'
+        $text = [IO.File]::ReadAllText($payload)
+        [IO.File]::WriteAllText($payload, $text.Replace('= 7', '= 6'))
+        & $refused 'declarations that differ' 'engine\payload.ps1 does not declare engine version 7' (& $check 'r/v7' $fixture.Candidate @(& $published 'v6'))
+        [IO.File]::WriteAllText($payload, $text)
+        # The remote moves on: a tag, a newer candidate, and a main the candidate lacks.
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ($fixture.Base + ':refs/tags/v7'))
+        & $refused 'an existing tag' 'The tag v7 already exists.' (& $check 'r/v7' $fixture.Candidate @(& $published 'v6'))
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ':refs/tags/v7')
+        $newer = & $fixture.Commit $fixture.Candidate 'newer.txt'
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ($newer + ':refs/heads/r/v7'))
+        & $refused 'an older commit of the branch' "it names $newer" (& $check 'r/v7' $fixture.Candidate @(& $published 'v6'))
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($fixture.Candidate + ':refs/heads/r/v7'), ((& $fixture.Commit $fixture.Base 'moved.txt') + ':refs/heads/main'))
+        & $refused 'a candidate behind main' 'main holds commits that the candidate' (& $check 'r/v7' $fixture.Candidate @(& $published 'v6'))
+    }
+
+    Invoke-PluriBotCase 'release tag step pushes the record to main and the tag together, goes on after a rerun and pushes nothing over a refusal' {
+        $fixture = New-PluriBotCandidateFixture -Name 'candidate-tag'
+        $push = { param([string]$Engine = $fixture.EngineSha256, [string]$Base = $fixture.BaseSha256) Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Push-EngineTag.ps1' -Arguments @('-Branch', 'r/v7', '-Commit', $fixture.Candidate, '-Main', $fixture.Base, '-EngineSha256', $Engine, '-BaseSha256', $Base) -Rules @() }
+        $refused = {
+            param([string]$What, [string]$Reason, $Result, [string]$Main)
+
+            Assert-PluriBotTrue ($Result.ExitCode -ne 0 -and $Result.Text.Contains($Reason)) "The tag step did not refuse $What for its reason: $($Result.Text)"
+            Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/main') $Main "The tag step moved main although it refused $What."
+            Assert-PluriBotEqual (& $fixture.Remote 'refs/tags/v7') '' "The tag step pushed the tag although it refused $What."
+        }
+        & $refused 'files that the suite did not test' 'This job built other files than the release suite tested' (& $push -Engine ('a' * 64)) $fixture.Base
+        $newer = & $fixture.Commit $fixture.Candidate 'newer.txt'
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ($newer + ':refs/heads/r/v7'))
+        & $refused 'a candidate that a newer one replaced' "it names $newer" (& $push) $fixture.Base
+        $moved = & $fixture.Commit $fixture.Base 'moved.txt'
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($fixture.Candidate + ':refs/heads/r/v7'), ($moved + ':refs/heads/main'))
+        & $refused 'a main that moved' 'main holds commits that the candidate' (& $push) $moved
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($fixture.Candidate + ':refs/heads/main'))
+        & $refused 'a main that moved within the candidate' "main moved from $($fixture.Base) to $($fixture.Candidate)" (& $push) $fixture.Candidate
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($fixture.Base + ':refs/heads/main'))
+        # A rejected tag, as the tag ruleset rejects one from an identity without the bypass, keeps main where it was.
+        $hook = Join-Path $fixture.Origin 'hooks\update'
+        [IO.File]::WriteAllText($hook, "#!/bin/sh`ncase `"`$1`" in refs/tags/*) exit 1;; esac`nexit 0`n", [Text.ASCIIEncoding]::new())
+        & $refused 'a rejected tag' 'hook declined to update refs/tags/v7' (& $push) $fixture.Base
+        Remove-Item -LiteralPath $hook -Force
+        # A newer candidate that arrives after the tool's own check and after Git has read the remote's branches: only the remote can refuse it.
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ($newer + ':refs/heads/spare'))
+        $race = Join-Path $fixture.Root 'no-hooks\pre-push'
+        [IO.File]::WriteAllText($race, "#!/bin/sh`nexec git --git-dir='$($fixture.Origin.Replace('\', '/'))' update-ref refs/heads/r/v7 $newer`n", [Text.ASCIIEncoding]::new())
+        & $refused 'a candidate that a newer one replaced during the push' "'refs/heads/r/v7': is at $newer but expected" (& $push) $fixture.Base
+        Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/r/v7') $newer 'The newer candidate did not arrive during the push, or the push replaced it.'
+        Remove-Item -LiteralPath $race -Force
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($fixture.Candidate + ':refs/heads/r/v7'), ':refs/heads/spare')
+        # The same for a main that moves within the candidate during the push, which would otherwise still move forward.
+        [IO.File]::WriteAllText($race, "#!/bin/sh`nexec git --git-dir='$($fixture.Origin.Replace('\', '/'))' update-ref refs/heads/main $($fixture.Candidate)`n", [Text.ASCIIEncoding]::new())
+        & $refused 'a main that moved during the push' "'refs/heads/main': is at $($fixture.Candidate) but expected" (& $push) $fixture.Candidate
+        Remove-Item -LiteralPath $race -Force
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($fixture.Base + ':refs/heads/main'))
+        $first = & $push
+        $tagged = & $fixture.Remote 'refs/tags/v7'
+        Assert-PluriBotTrue ($first.ExitCode -eq 0 -and $tagged.Length -eq 40) "The tag step did not push the tag: $($first.Text)"
+        Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/main') $tagged 'main does not name the tagged commit.'
+        Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/r/v7') $tagged 'The candidate branch does not name the tagged commit.'
+        Assert-PluriBotTrue (& $fixture.Git @('show', '-s', '--format=%s', $tagged)).EndsWith('[skip ci]', [StringComparison]::Ordinal) 'The push to the candidate branch would start another run.'
+        Assert-PluriBotEqual (& $fixture.Git @('rev-parse', ($tagged + '^'))) $fixture.Candidate 'The release record is not on top of the tested candidate.'
+        Assert-PluriBotEqual (& $fixture.Git @('diff', '--name-only', $fixture.Candidate, $tagged)) 'records/releases/v7.json' 'The tagged commit changes more than the release record.'
+        Assert-PluriBotEqual (& $fixture.Git @('rev-parse', 'HEAD')) $tagged 'The checkout does not stand at the tagged commit.'
+        $record = & $fixture.Record $tagged
+        Assert-PluriBotTrue ($record.schema -eq 1 -and $record.tag -ceq 'v7' -and $record.engine_version -eq 7 -and $record.engine_sha256 -ceq $fixture.EngineSha256 -and $record.base_sha256 -ceq $fixture.BaseSha256 -and $null -eq $record.commit -and $null -eq $record.superseded -and ($record.outcomes | ConvertTo-Json -Compress) -ceq '{"review":"pass"}') "The release record is wrong: $($record | ConvertTo-Json -Compress)"
+        # A rerun, from the candidate's checkout as the workflow starts it, finds the tag and pushes nothing more.
+        $null = & $fixture.Git @('checkout', '--quiet', '--detach', $fixture.Candidate)
+        $again = & $push
+        Assert-PluriBotTrue ($again.ExitCode -eq 0 -and $again.Text.Contains("The tag v7 already marks this candidate's release record")) "The rerun did not go on from the existing tag: $($again.Text)"
+        Assert-PluriBotEqual (& $fixture.Git @('rev-parse', 'HEAD')) $tagged 'The rerun does not stand at the tagged commit.'
+        Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/main') $tagged 'The rerun moved main.'
+        $other = & $push -Engine ('a' * 64)
+        Assert-PluriBotTrue ($other.ExitCode -ne 0 -and $other.Text.Contains('Release the change under a new engine version.')) "The tag step went on with a tag of other files: $($other.Text)"
+    }
+
+    Invoke-PluriBotCase 'release outcome step records what the run reached on the newest main, and the branch step deletes only the released candidate' {
+        $fixture = New-PluriBotCandidateFixture -Name 'candidate-outcome'
+        $tag = Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Push-EngineTag.ps1' -Arguments @('-Branch', 'r/v7', '-Commit', $fixture.Candidate, '-Main', $fixture.Base, '-EngineSha256', $fixture.EngineSha256, '-BaseSha256', $fixture.BaseSha256) -Rules @()
+        Assert-PluriBotEqual $tag.ExitCode 0 "The tag step failed: $($tag.Text)"
+        $tagged = & $fixture.Remote 'refs/tags/v7'
+        $records = Join-Path $fixture.Root 'release-records'
+        $publication = Join-Path $records 'pluri-bot-v7\publication.json'
+        $null = New-Item -ItemType Directory -Force (Split-Path -Parent $publication)
+        $save = { param([string]$Workflow, [string]$Readback) if ($Readback) { [IO.File]::WriteAllText($publication, (@{ tag = 'v7'; readback = $Readback } | ConvertTo-Json)) }; Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Save-ReleaseOutcome.ps1' -Arguments @(@('-Tag', 'v7', '-RecordsRoot', $records) + $(if ($Workflow) { @('-Workflow', $Workflow) } else { @() })) -Rules @() }
+        $recorded = { $record = & $fixture.Record (& $fixture.Remote 'refs/heads/main'); Assert-PluriBotEqual $record.commit $tagged 'The record does not name the tagged commit.'; $record.outcomes | ConvertTo-Json -Compress }
+        # Another commit reached main after the tag, so the outcomes go on top of it.
+        $moved = & $fixture.Commit $tagged 'moved.txt'
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ($moved + ':refs/heads/main'))
+        $null = & $fixture.Git @('checkout', '--quiet', '--detach', $tagged)
+        $result = & $save 'fail' ''
+        Assert-PluriBotEqual $result.ExitCode 0 "The outcome step failed: $($result.Text)"
+        Assert-PluriBotEqual (& $recorded) '{"review":"pass","workflow":"fail"}' 'A run that failed its checks recorded other outcomes.'
+        Assert-PluriBotEqual (& $fixture.Git @('rev-parse', ((& $fixture.Remote 'refs/heads/main') + '^'))) $moved 'The outcomes are not on top of the newest main.'
+        Assert-PluriBotEqual (& $fixture.Git @('rev-parse', 'HEAD')) $tagged 'The outcome step left the checkout on the newest main, so the next step would run code that nobody approved.'
+        $null = & $save 'pass' 'unanswered'
+        Assert-PluriBotEqual (& $recorded) '{"review":"pass","workflow":"pass","publication":"pass"}' 'An unanswered readback was recorded as an outcome.'
+        $null = & $save 'pass' 'pass'
+        Assert-PluriBotEqual (& $recorded) '{"review":"pass","workflow":"pass","publication":"pass","readback":"pass"}' 'A passing readback was not recorded.'
+        $main = & $fixture.Remote 'refs/heads/main'
+        $null = & $save '' 'unanswered'
+        Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/main') $main 'An unanswered readback replaced a recorded one, or unchanged outcomes made a commit.'
+        Assert-PluriBotEqual (& $fixture.Git @('rev-parse', 'HEAD')) $tagged 'The outcome step with nothing to record left the checkout on the newest main.'
+
+        $remove = { Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Remove-ReleaseCandidate.ps1' -Arguments @('-Branch', 'r/v7') -Rules @() }
+        $newer = & $fixture.Commit $tagged 'newer.txt'
+        $null = & $fixture.Git @('push', '--quiet', 'origin', ($newer + ':refs/heads/r/v7'))
+        $kept = & $remove
+        Assert-PluriBotTrue ($kept.ExitCode -eq 0 -and $kept.Text.Contains('Kept the branch r/v7')) "The branch step did not report the newer candidate: $($kept.Text)"
+        Assert-PluriBotEqual (& $fixture.Remote 'refs/heads/r/v7') $newer 'The branch step deleted a newer candidate.'
+        $null = & $fixture.Git @('push', '--quiet', '--force', 'origin', ($tagged + ':refs/heads/r/v7'))
+        $deleted = & $remove
+        Assert-PluriBotTrue ($deleted.ExitCode -eq 0 -and (& $fixture.Remote 'refs/heads/r/v7') -ceq '') "The branch step did not delete the released candidate: $($deleted.Text)"
+        Assert-PluriBotTrue ((& $remove).Text.Contains('is already gone')) 'A rerun of the branch step did not accept the deleted branch.'
+    }
+
+    Invoke-PluriBotCase 'release rerun accepts its own published release in the checks and the draft step, and only that one' {
+        $fixture = New-PluriBotReleaseToolsFixture -Name 'release-rerun'
+        $recordPath = Join-Path $fixture.Root 'record.json'
+        [IO.File]::WriteAllText($recordPath, (New-PluriBotReleaseRecordText -Fixture $fixture -Tag 'v7'))
+        Write-PluriBotReleaseBuildRecord -Fixture $fixture -Tag 'v7'
+        $listed = { param([string[]]$Tags) @{ match = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'; stdout = (New-PluriBotReleaseListingAnswer -Releases @($Tags | ForEach-Object { [pscustomobject]@{ tag = $_; draft = $false; assets = @('engine.cmd') } })) } }
+        $check = { param([string[]]$Published) Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Test-EngineRelease.ps1' -Arguments @('-Tag', 'v7', '-BuildDirectory', $fixture.Build, '-RecordPath', $recordPath, '-AllowPublished') -Rules @(& $listed $Published) }
+        $own = & $check 'v7'
+        Assert-PluriBotEqual $own.ExitCode 0 "The rerun's checks refused its own published release: $($own.Text)"
+        $overtaken = & $check @('v8', 'v7')
+        Assert-PluriBotEqual $overtaken.ExitCode 0 "A higher release kept the rerun of a published one from its readback: $($overtaken.Text)"
+        $higher = & $check 'v8'
+        Assert-PluriBotTrue ($higher.ExitCode -ne 0 -and $higher.Text.Contains('is not higher than every published engine release')) "The rerun's checks accepted a draft below a higher published version: $($higher.Text)"
+        $draft = Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'New-EngineDraft.ps1' -Arguments @('-Tag', 'v7', '-BuildDirectory', $fixture.Build, '-AllowPublished') -Rules @(& $listed 'v7')
+        Assert-PluriBotTrue ($draft.ExitCode -eq 0 -and $draft.Text.Contains('the release v7 is already published')) "The draft step of a rerun did not go on: $($draft.Text)"
+        Assert-PluriBotEqual (@($draft.Calls | Where-Object { $_.StartsWith('release ', [StringComparison]::Ordinal) }) -join ' | ') '' 'The draft step of a rerun touched the published release.'
+    }
+
+    Invoke-PluriBotCase 'release settings check passes only the approval and the tag rules that a release relies on' {
+        $fixture = New-PluriBotReleaseToolsFixture -Name 'release-settings'
+        $repository = 'repos/astenlund/Pluri-Bot'
+        $settings = {
+            # GitHub's answers for the settings that the release procedure needs, as the workflow's token sees them: without the exceptions.
+            $tags = @{ ref_name = @{ include = @('refs/tags/v*'); exclude = @() } }
+
+            return @{
+                '' = @{ name = 'Pluri-Bot'; owner = @{ id = 1 } }
+                '/environments/release' = @{ name = 'release'; can_admins_bypass = $false; protection_rules = @(@{ type = 'required_reviewers'; prevent_self_review = $false; reviewers = @(@{ type = 'User'; reviewer = @{ id = 1 } }) }, @{ type = 'branch_policy' }) }
+                '/environments/release/deployment-branch-policies' = @{ total_count = 1; branch_policies = @(@{ name = 'r/v*'; type = 'branch' }) }
+                '/rulesets' = @(@{ id = 11; name = 'release tags: creation' }, @{ id = 12; name = 'release tags: protection' })
+                '/rulesets/11' = @{ name = 'release tags: creation'; target = 'tag'; enforcement = 'active'; conditions = $tags; rules = @(@{ type = 'creation' }) }
+                '/rulesets/12' = @{ name = 'release tags: protection'; target = 'tag'; enforcement = 'active'; conditions = $tags; rules = @(@{ type = 'update' }, @{ type = 'deletion' }) }
+            }
+        }
+        $check = {
+            param([scriptblock]$Change = {})
+
+            $answers = & $settings
+            $null = . $Change
+            $rules = @($answers.Keys | ForEach-Object { @{ match = '^api ' + $repository + $_ + '$'; stdout = (ConvertTo-Json -InputObject $answers[$_] -Depth 8 -Compress) } }) + @(@{ match = '^api '; exit = 1; stdout = '{"message":"Not Found"}' })
+
+            return Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Test-ReleaseSettings.ps1' -Arguments @() -Rules $rules
+        }
+        $passed = & $check
+        Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.Text.Contains('are in force') -and $passed.Text.Contains('did not check them')) "The settings that a release needs were refused, or the check did not say what it could not see: $($passed.Text)"
+        $seen = & $check { $answers['/rulesets/11'].bypass_actors = @(@{ actor_type = 'DeployKey' }); $answers['/rulesets/12'].bypass_actors = @() }
+        Assert-PluriBotTrue ($seen.ExitCode -eq 0 -and -not $seen.Text.Contains('did not check them')) "The needed exceptions were refused or not checked: $($seen.Text)"
+        $rows = @(
+            @('no environment', 'does not exist or could not be read', { $answers.Remove('/environments/release') }),
+            @('the environment that GitHub creates by itself', 'has no required reviewer', { $answers['/environments/release'].protection_rules = @() }),
+            @('a reviewer rule without a reviewer', 'has no required reviewer', { $answers['/environments/release'].protection_rules = @(@{ type = 'required_reviewers'; reviewers = @() }) }),
+            @('a second reviewer', 'Someone other than the owner', { $answers['/environments/release'].protection_rules[0].reviewers += @{ type = 'User'; reviewer = @{ id = 2 } } }),
+            @('another reviewer', 'Someone other than the owner', { $answers['/environments/release'].protection_rules[0].reviewers[0].reviewer.id = 2 }),
+            @('an owner who may not approve an own run', 'does not let the owner approve', { $answers['/environments/release'].protection_rules[0].prevent_self_review = $true }),
+            @('an unreadable owner', 'The owner of the repository could not be read', { $answers.Remove('') }),
+            @('a bypass for administrators', 'lets administrators bypass', { $answers['/environments/release'].can_admins_bypass = $true }),
+            @('an unknown bypass', 'lets administrators bypass', { $answers['/environments/release'].Remove('can_admins_bypass') }),
+            @('another branch', 'does not accept exactly the branches r/v*', { $answers['/environments/release/deployment-branch-policies'].branch_policies = @(@{ name = 'r/v*'; type = 'branch' }, @{ name = 'main'; type = 'branch' }) }),
+            @('a policy for tags', 'does not accept exactly the branches r/v*', { $answers['/environments/release/deployment-branch-policies'].branch_policies = @(@{ name = 'r/v*'; type = 'tag' }) }),
+            @('no creation rule', "The ruleset 'release tags: creation' does not exist", { $answers['/rulesets'] = @(@{ id = 12; name = 'release tags: protection' }) }),
+            @('a ruleset that is off', "'release tags: creation' does not enforce", { $answers['/rulesets/11'].enforcement = 'disabled' }),
+            @('a ruleset for other tags', "'release tags: protection' does not enforce", { $answers['/rulesets/12'].conditions = @{ ref_name = @{ include = @('refs/tags/w*'); exclude = @() } } }),
+            @('tags that can be deleted', "'release tags: protection' does not enforce", { $answers['/rulesets/12'].rules = @(@{ type = 'update' }) }),
+            @('an exception for administrators', "'release tags: protection' has other exceptions", { $answers['/rulesets/12'].bypass_actors = @(@{ actor_type = 'RepositoryRole' }) })
+        )
+        foreach ($row in $rows) {
+            $result = & $check $row[2]
+            Assert-PluriBotTrue ($result.ExitCode -eq 1 -and $result.Text.Contains($row[1])) "The check did not refuse $($row[0]) for its reason: $($result.Text)"
+        }
+
+        # The tool that creates the settings, on a repository without any of them. The first answer to a listing is the state before the run.
+        $answer = { param([string]$Path, $Value, [int]$Times = 0) $rule = @{ match = '^api ' + $repository + $Path + '$'; stdout = (ConvertTo-Json -InputObject $Value -Depth 8 -Compress) }; if ($Times -gt 0) { $rule.times = $Times }; $rule }
+        $set = {
+            param([switch]$Apply, [object[]]$Keys = @(), [object[]]$KeyPages = @(, $Keys), $Environments = @(), $Secrets = @(), [object[]]$First = @())
+
+            $after = & $settings
+            $rules = @($First) + @(@{ match = '^api --paginate --slurp ' + $repository + '/keys[?]per_page=100$'; stdout = (ConvertTo-Json -InputObject $KeyPages -Depth 8 -Compress) }, (& $answer '/environments' @{ environments = @($Environments) }), (& $answer '/environments/release/secrets' @{ secrets = @($Secrets) }), (& $answer '/rulesets' @() 1), @{ match = '^api user$'; stdout = '{"id":1}' }) + @($after.Keys | ForEach-Object { & $answer $_ $after[$_] }) + @(@{ match = '^api --method ' }, @{ match = '^secret set ' })
+
+            return Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Set-ReleaseSettings.ps1' -Arguments @(if ($Apply) { '-Apply' }) -Rules $rules
+        }
+        $writes = { param($Result) @($Result.Calls | Where-Object { $_ -cmatch '^(api --method|secret set) ' } | ForEach-Object { $_ -replace ' --input .*$', '' }) -join ' | ' }
+        $approval = "api --method PUT $repository/environments/release"
+        $policy = "api --method POST $repository/environments/release/deployment-branch-policies"
+        $secret = 'secret set RELEASE_DEPLOY_KEY --env release --repo astenlund/Pluri-Bot'
+        $key = "api --method POST $repository/keys"
+        $ruleset = "api --method POST $repository/rulesets"
+        $preview = & $set
+        Assert-PluriBotTrue ($preview.ExitCode -eq 0 -and $preview.Text.Contains('Nothing was changed.')) "The preview failed: $($preview.Text)"
+        Assert-PluriBotEqual (& $writes $preview) '' 'The preview changed a setting.'
+        $applied = & $set -Apply
+        Assert-PluriBotTrue ($applied.ExitCode -eq 0 -and $applied.Text.Contains('are in force')) "The settings tool did not end with a passing check: $($applied.Text)"
+        Assert-PluriBotEqual (& $writes $applied) (@($approval, $policy, $secret, $key, $ruleset, $ruleset) -join ' | ') 'The settings tool made other changes than the settings that a release needs.'
+        # A run that stopped after the key goes on with the rulesets, and it writes the approval rule again.
+        $ownKey = @{ title = 'release workflow'; read_only = $false }
+        $resumed = & $set -Apply -Keys @($ownKey, @{ title = 'reader'; read_only = $true }) -Environments @(@{ name = 'release' }) -Secrets @(@{ name = 'RELEASE_DEPLOY_KEY' })
+        Assert-PluriBotEqual $resumed.ExitCode 0 "The settings tool did not go on after a partial run: $($resumed.Text)"
+        Assert-PluriBotEqual (& $writes $resumed) (@($approval, $ruleset, $ruleset) -join ' | ') 'The settings tool repeated or left out a step after a partial run.'
+        # A policy for tags of the same name is not the policy that the candidate branches need.
+        $tagPolicy = & $answer '/environments/release/deployment-branch-policies' @{ branch_policies = @(@{ name = 'r/v*'; type = 'tag' }) } 1
+        $typed = & $set -Apply -Keys @($ownKey) -Environments @(@{ name = 'release' }) -Secrets @(@{ name = 'RELEASE_DEPLOY_KEY' }) -First @($tagPolicy)
+        Assert-PluriBotTrue (& $writes $typed).Contains($policy) "The settings tool took a policy for tags for the branch policy: $($typed.Text)"
+        $service = @{ title = 'deploy service'; read_only = $false }
+        foreach ($pages in @(@(, @(, $service)), @(@(, @{ title = 'reader'; read_only = $true }), @(, $service)), @(, @($ownKey, $ownKey)))) {
+            $foreign = & $set -Apply -KeyPages $pages
+            Assert-PluriBotTrue ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains('Only one deploy key named') -and (& $writes $foreign) -ceq '') "The settings tool went on although another deploy key may push: $($foreign.Text)"
+        }
+        $half = & $set -Apply -Keys @($ownKey)
+        Assert-PluriBotTrue ($half.ExitCode -ne 0 -and $half.Text.Contains('Only one of the deploy key') -and -not (& $writes $half).Contains($ruleset)) "The settings tool went on with a key whose private half is gone: $($half.Text)"
+        # GitHub's documentation leaves out the field that turns the bypass off, so an answer that still allows it must not pass.
+        $open = & $settings
+        $open['/environments/release'].can_admins_bypass = $true
+        $ignored = & $set -Apply -First @((& $answer '/environments/release' $open['/environments/release']))
+        Assert-PluriBotTrue ($ignored.ExitCode -ne 0 -and $ignored.Text.Contains('lets administrators bypass') -and $ignored.Text.Contains('GitHub does not hold every setting yet')) "The settings tool passed although GitHub ignored a setting: $($ignored.Text)"
+    }
+
+    Invoke-PluriBotCase 'release suite step passes only a whole run that ended with the full verdict on an unchanged checkout' {
+        $fixture = New-PluriBotCandidateFixture -Name 'candidate-suite'
+        $runner = Join-Path $fixture.Root 'stub\Stub-Runner.ps1'
+        $output = Join-Path $fixture.Root 'release-records\suite.txt'
+        $null = New-Item -ItemType Directory -Force (Split-Path -Parent $output)
+        $run = {
+            param([string]$Verdict, [int]$Code, [string]$Extra = '')
+
+            Remove-Item -LiteralPath $output -Force -ErrorAction SilentlyContinue
+            $write = if ($Verdict) { "[IO.File]::WriteAllLines(`$OutputPath, [string[]]@('PASS a case', '$Verdict'))" } else { '' }
+            [IO.File]::WriteAllText($runner, (@('param([string]$UpdaterPath, [string]$OutputPath, [int]$Workers, [int]$Minutes)', $Extra, $write, "exit $Code") -join "`r`n"))
+
+            return Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Test-CandidateSuite.ps1' -Arguments @('-Commit', $fixture.Candidate, '-OutputPath', $output, '-Runner', $runner) -Rules @()
+        }
+        # The runner of this case's own suite may carry a filter, which the tool refuses, so the child starts without one.
+        $filters = @('PLURI_BOT_TEST_FILE_FILTER', 'PLURI_BOT_TEST_CASE_FILTER')
+        $saved = @($filters | ForEach-Object { [Environment]::GetEnvironmentVariable($_) })
+        try {
+            foreach ($name in $filters) { [Environment]::SetEnvironmentVariable($name, $null) }
+            $passed = & $run 'ALL TESTS PASSED (3)' 0
+            Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.Text.Contains("The release suite passed on $($fixture.Candidate)")) "A passing run was refused: $($passed.Text)"
+            foreach ($row in @(@('PARTIAL RUN PASSED (3)', 0), @('1 FAILED, 2 PASSED', 1), @('ALL TESTS PASSED (3)', 1), @('', 0))) {
+                $result = & $run $row[0] $row[1]
+                Assert-PluriBotTrue ($result.ExitCode -ne 0 -and $result.Text.Contains("The release suite did not pass: exit code $($row[1]), last line '$($row[0])'")) "A run that ended with '$($row[0])' and exit code $($row[1]) was not refused for it: $($result.Text)"
+            }
+            $changed = & $run 'ALL TESTS PASSED (3)' 0 "[IO.File]::WriteAllText('$(Join-Path $fixture.Root 'engine\stray.txt')', '')"
+            Assert-PluriBotTrue ($changed.ExitCode -ne 0 -and $changed.Text.Contains('The checkout changed while the suite ran')) "A run whose checkout changed was not refused: $($changed.Text)"
+            [Environment]::SetEnvironmentVariable($filters[1], 'one case')
+            $filtered = & $run 'ALL TESTS PASSED (3)' 0
+            Assert-PluriBotTrue ($filtered.ExitCode -ne 0 -and $filtered.Text.Contains('PLURI_BOT_TEST_CASE_FILTER is set')) "A filtered run was not refused: $($filtered.Text)"
+        }
+        finally { for ($index = 0; $index -lt $filters.Count; $index++) { [Environment]::SetEnvironmentVariable($filters[$index], $saved[$index]) } }
     }
 }
 finally { Remove-PluriBotSuiteScratch }

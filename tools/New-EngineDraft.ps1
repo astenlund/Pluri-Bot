@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Tag, [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\build'))
+param([Parameter(Mandatory)][string]$Tag, [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\build'), [switch]$AllowPublished)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 # base and their SHA-256 files. Nothing here publishes. The script finds the tag's release in the repository's release listing, so a listing
 # that cannot be read stops the run rather than counting as no release. A rerun on the same tag finds the draft it created, uploads any built
 # file the draft lacks, as after an upload that failed, and keeps the draft when its assets are the built bytes. It stops when they are not,
-# when the release is no longer a draft, or when more than one release carries the tag.
+# when the release is no longer a draft, or when more than one release carries the tag. With -AllowPublished, a rerun that finds the
+# release published leaves it as it is and succeeds, because the publication step then reads it back.
 . (Join-Path $PSScriptRoot 'Release-Listing.ps1')
 $repository = $script:PluriBotReleaseRepository
 $names = @('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256')
@@ -22,6 +23,7 @@ if ($existing.Count -eq 0) {
     "created the draft $Tag, engine sha256 $engine"
     exit 0
 }
+if (-not $existing[0].draft -and $AllowPublished) { "the release $Tag is already published"; exit 0 }
 if (-not $existing[0].draft) { throw "Release $Tag is already published." }
 foreach ($name in $names) {
     if ($name -cin $existing[0].assets) { continue }
@@ -36,7 +38,7 @@ $null = New-Item -ItemType Directory -Force -Path $download
 try {
     $patterns = @($names | ForEach-Object { @('--pattern', $_) })
     & gh release download $Tag --repo $repository --dir $download @patterns
-    if ($LASTEXITCODE -ne 0) { throw "The assets of the draft $Tag could not be read." }
+    if ($LASTEXITCODE -ne 0) { throw "The assets of the draft $Tag could not be read. Run the release again, and if this step stops here once more although GitHub otherwise answers, an upload may have been cut off: remove the draft and run the release again." }
     foreach ($name in $names) {
         if (-not [Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes((Join-Path $download $name)), [IO.File]::ReadAllBytes((Join-Path $BuildDirectory $name)))) { throw "The draft $Tag holds another $name than this build; remove the draft and run the release again." }
     }

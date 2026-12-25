@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Tag, [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\build'), [switch]$Offline, [switch]$Assets, [string]$RecordPath = '')
+param([Parameter(Mandatory)][string]$Tag, [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\build'), [switch]$Offline, [switch]$Assets, [switch]$AllowPublished, [string]$RecordPath = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -7,8 +7,10 @@ $ErrorActionPreference = 'Stop'
 # engine version, the build is the release kind from a clean tree at the tagged commit (not checked with -Assets, which has no build), the
 # engine file and the hello-world base are present with the SHA-256 the record names, with -Assets each .sha256 file names its file's SHA-256,
 # and, unless -Offline, the engine version is higher than every published engine release's, read through gh; a listing that cannot be read
-# refuses. -RecordPath reads a release record other than records/releases/<tag>.json, as the suite passes a fixture. Prints each refusal and
-# exits 1 when there is any.
+# refuses. With -Assets, the listing must also show that the draft holds these four files and no other. With -AllowPublished, a rerun of the
+# workflow passes the check for a higher version when the tag's own release is already published: it publishes nothing any more, so a
+# higher version that came out meanwhile must not keep it from its readback. -RecordPath reads a release record other than
+# records/releases/<tag>.json, as the suite passes a fixture. Prints each refusal and exits 1 when there is any.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $refusals = [Collections.Generic.List[string]]::new()
 $match = [regex]::Match($Tag, '\Av([1-9][0-9]{0,8})\z')
@@ -46,8 +48,13 @@ if (-not $Offline) {
     $listing = Read-PluriBotReleaseListing
     if ($null -eq $listing) { $refusals.Add("Pluri-Bot's release listing could not be read.") }
     else {
+        if ($Assets) {
+            $held = @($listing | Where-Object { $_.tag -ceq $Tag } | ForEach-Object { $_.assets } | Sort-Object)
+            if (($held -join '|') -cne ((@('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256') | Sort-Object) -join '|')) { $refusals.Add("The draft does not hold exactly the four release files; it holds '$($held -join ', ')'.") }
+        }
         $versions = @($listing | Where-Object { -not $_.draft } | ForEach-Object { $m = [regex]::Match($_.tag, '\Av([1-9][0-9]{0,8})\z'); if ($m.Success) { [int]$m.Groups[1].Value } })
-        if (@($versions | Where-Object { $_ -ge $version }).Count -gt 0) { $refusals.Add("Engine version $version is not higher than every published engine release.") }
+        $published = $AllowPublished -and $versions -contains $version
+        if (-not $published -and @($versions | Where-Object { $_ -ge $version }).Count -gt 0) { $refusals.Add("Engine version $version is not higher than every published engine release.") }
     }
 }
 foreach ($refusal in $refusals) { "REFUSED $refusal" }

@@ -2,6 +2,9 @@ param(
     [string]$UpdaterPath = '',
     [string]$OutputPath = '',
     [string]$Suite = '',
+    # The release suite's own -Workers and -Minutes; 0 leaves each at the suite's default.
+    [int]$Workers = 0,
+    [int]$Minutes = 0,
     [switch]$RestoreOnly
 )
 
@@ -239,6 +242,8 @@ try {
     $commandLine = '"{0}" -NoProfile -File "{1}" -UpdaterPath "{2}" -OutputPath "{3}"' -f $pwsh, $wrapper, $UpdaterPath, $OutputPath
     # Another script, such as a smoke run, can use the same hidden desktop; it receives -UpdaterPath, and its output goes to the output path.
     if ($Suite.Length -gt 0) { $commandLine += ' -Suite "{0}"' -f $Suite }
+    if ($Workers -gt 0) { $commandLine += ' -Workers ' + $Workers }
+    if ($Minutes -gt 0) { $commandLine += ' -Minutes ' + $Minutes }
     $exitCode = [PluriBotOffscreenDesktop]::Run($commandLine, $PSScriptRoot)
 }
 finally {

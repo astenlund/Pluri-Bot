@@ -64,8 +64,8 @@ function Test-FixtureAddress([Text.RegularExpressions.Match]$Match, [string]$Tex
 # A reminder that never changes the exit code: it names the engine version that the swept commit declares in engine/wrapper.cmd when no
 # release record in records/releases shows that version or a later one as published. The swept commit is the end of -Range, which for a
 # push of no new commits is the commit that the pushed ref names, or else -Revision, or else HEAD. A record counts as published only when
-# its outcomes.publication is pass, because the author commits a release's record before tagging it and records the publication outcome
-# only after publishing. A commit that the sweep cannot read this from gets a notice that says so.
+# its outcomes.publication is pass, because a release's record exists from the tagged commit on, before the publication, and gets the
+# publication outcome only after publishing. A commit that the sweep cannot read this from gets a notice that says so.
 function Get-EnginePublicationNotice {
     $revision = if ($Range.Length -gt 0) { $Range.Substring($Range.LastIndexOf('..') + $(if ($Range.Contains('..')) { 2 } else { 1 })) } else { $Revision }
     if ($revision.Length -eq 0) { $revision = 'HEAD' }

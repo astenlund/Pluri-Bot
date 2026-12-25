@@ -1,32 +1,131 @@
-name: Release draft
+name: Engine release
 
-# A pushed engine release tag joins the engine and assembles the hello-world base from the tagged commit, checks them against the release
-# record and creates the release as a draft. Publishing it is a separate step the author takes (tools/Publish-EngineRelease.ps1).
+# A pushed candidate branch r/v<n> is built and tested on a hosted runner. Once the user approves the release environment, the release job
+# commits the release record to main, creates the tag v<n>, publishes the release, reads it back, records the outcomes on main and deletes
+# the candidate branch. The release procedure in AGENTS.md says what comes before the push, what the approval covers and how to recover.
 on:
   push:
-    tags:
-      - 'v[0-9]+'
+    branches:
+      - 'r/v[0-9]+'
 
+# actions: read lets the settings check read the environment.
 permissions:
-  contents: write
+  actions: read
+  contents: read
 
 jobs:
-  draft:
+  test:
     runs-on: windows-latest
+    # The suite took 36 minutes on this runner on 2026-12-25, and Test-CandidateSuite.ps1 ends it after 120.
+    timeout-minutes: 150
+    outputs:
+      main: ${{ steps.candidate.outputs.main }}
+      engine_sha256: ${{ steps.build.outputs.engine_sha256 }}
+      base_sha256: ${{ steps.build.outputs.base_sha256 }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Build the engine file and the hello-world base
-        shell: pwsh
-        run: ./tools/Build-Release.ps1 -ReleaseCandidate $env:GITHUB_SHA
-      - name: Run the release checks
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the approval and the tag rules are in force
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: ./tools/Test-EngineRelease.ps1 -Tag $env:RELEASE_TAG
+        run: ./tools/Test-ReleaseSettings.ps1
+      - name: Check that the candidate can be released
+        id: candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./tools/Test-ReleaseCandidate.ps1 -Branch $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA
+          "main=$(git rev-parse refs/remotes/origin/main)" >> $env:GITHUB_OUTPUT
+      - name: Build the engine file and the hello-world base
+        id: build
+        shell: pwsh
+        run: |
+          ./tools/Build-Release.ps1 -ReleaseCandidate $env:GITHUB_SHA
+          $build = Get-Content build/build-record.json -Raw | ConvertFrom-Json
+          "engine_sha256=$($build.engine_sha256)" >> $env:GITHUB_OUTPUT
+          "base_sha256=$($build.base_sha256)" >> $env:GITHUB_OUTPUT
+      - name: Run the hello-world base test
+        shell: pwsh
+        run: ./tests/Test-HelloBase.ps1 -Base build/Pluri-Bot.cmd
+      - name: Run the release suite off screen
+        shell: pwsh
+        run: ./tools/Test-CandidateSuite.ps1 -Commit $env:GITHUB_SHA -OutputPath "$env:RUNNER_TEMP/suite-output.txt"
+      - name: Upload the suite output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: suite-output-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/suite-output.txt
+          if-no-files-found: ignore
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    # The environment holds the deploy key and names the user as its required reviewer, so nothing below can start before the approval.
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_RECORDS: ${{ github.workspace }}/../release-records
+    steps:
+      # Without the key, the checkout below would keep the job's own token, and the pushes would use that instead.
+      - name: Refuse to go on without the deploy key
+        shell: pwsh
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: if ([string]::IsNullOrWhiteSpace($env:DEPLOY_KEY)) { throw 'The environment release holds no secret RELEASE_DEPLOY_KEY. Run tools/Set-ReleaseSettings.ps1 first.' }
+      # The deploy key stays in the checkout's Git configuration, so it makes every push below, the tag included.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      - name: Check again that the approval and the tag rules are in force
+        shell: pwsh
+        run: ./tools/Test-ReleaseSettings.ps1
+      - name: Build the files again
+        shell: pwsh
+        run: ./tools/Build-Release.ps1 -ReleaseCandidate $env:GITHUB_SHA
+      - name: Record the tested hashes and create the tag
+        id: tag
+        shell: pwsh
+        env:
+          TESTED_MAIN: ${{ needs.test.outputs.main }}
+          ENGINE_SHA256: ${{ needs.test.outputs.engine_sha256 }}
+          BASE_SHA256: ${{ needs.test.outputs.base_sha256 }}
+        run: |
+          ./tools/Push-EngineTag.ps1 -Branch $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA -Main $env:TESTED_MAIN -EngineSha256 $env:ENGINE_SHA256 -BaseSha256 $env:BASE_SHA256
+          "tag=$($env:GITHUB_REF_NAME.Substring(2))" >> $env:GITHUB_OUTPUT
+      - name: Check the files built from the tag
+        id: checks
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          ./tools/Build-Release.ps1 -ReleaseCandidate (git rev-parse HEAD)
+          ./tools/Test-EngineRelease.ps1 -Tag $env:RELEASE_TAG -AllowPublished
       - name: Create the draft release
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: ./tools/New-EngineDraft.ps1 -Tag $env:RELEASE_TAG
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: ./tools/New-EngineDraft.ps1 -Tag $env:RELEASE_TAG -AllowPublished
+      - name: Publish the release and read it back
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: ./tools/Publish-EngineRelease.ps1 -Tag $env:RELEASE_TAG -RecordsRoot $env:RELEASE_RECORDS
+      - name: Record the outcomes on main
+        if: always() && steps.tag.outputs.tag != ''
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          CHECKS: ${{ steps.checks.outcome }}
+        run: ./tools/Save-ReleaseOutcome.ps1 -Tag $env:RELEASE_TAG -RecordsRoot $env:RELEASE_RECORDS -Workflow $(switch ($env:CHECKS) { 'success' { 'pass' } 'failure' { 'fail' } default { '' } })
+      - name: Delete the candidate branch
+        shell: pwsh
+        run: ./tools/Remove-ReleaseCandidate.ps1 -Branch $env:GITHUB_REF_NAME
