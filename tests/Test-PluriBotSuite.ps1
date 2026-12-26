@@ -13,8 +13,9 @@ $ErrorActionPreference = 'Stop'
 # out in parts that run side by side, each part in its own process with its own isolated store. It prints each part's output once the
 # part has ended, then every failure, then one verdict line for the whole run. A part that ends without a verdict of its own counts as
 # failed, so a crash or a hang never reads as a pass. A run that a filter restricts ends with PARTIAL RUN PASSED instead of ALL TESTS
-# PASSED, so it never reads as a pass of the whole suite. Run this file only through tools/Invoke-SuiteOffscreen.ps1, whose default
-# suite it is.
+# PASSED, so it never reads as a pass of the whole suite. A run without a failure in which a case declared itself skipped ends with
+# PASSED WITH SKIPPED CASES and names each such case with its reason. The verdict of a failing run names them after its counts. Run
+# this file only through tools/Invoke-SuiteOffscreen.ps1, whose default suite it is.
 if ($Workers -le 0) { $Workers = [int][Math]::Floor([Environment]::ProcessorCount / 2) }
 $baseParts = [Math]::Max(1, [int][Math]::Floor($Workers / 4))
 $partCounts = [ordered]@{ 'Test-PluriBotBase.ps1' = $baseParts; 'Test-PluriBotEngine.ps1' = [Math]::Max(1, $Workers - $baseParts) }
@@ -36,9 +37,12 @@ $null = New-Item -ItemType Directory -Force $outputs
 Write-Host "While it runs, each part writes its output to a file in $outputs."
 # A part of a filtered run names its own pass partial, so the runner takes no other passing verdict from it.
 $passing = if ($filtered) { '^PARTIAL RUN PASSED \((\d+)\): ' } else { '^ALL TESTS PASSED \((\d+)\)$' }
+$prefix = if ($filtered) { 'PARTIAL RUN ' } else { '' }
+$skipping = '^' + $prefix + 'PASSED WITH SKIPPED CASES \((\d+) passed, \d+ skipped\): .+$'
 $running = [Collections.Generic.List[object]]::new()
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $passed = 0
+$skips = [Collections.Generic.List[string]]::new()
 $failures = [Collections.Generic.List[string]]::new()
 try {
     foreach ($suite in $partCounts.Keys) {
@@ -61,6 +65,11 @@ try {
         # Interpolated, so that a part that printed nothing has an empty verdict rather than a null one.
         $verdict = "$($lines | Select-Object -Last 1)"
         Write-Host "PART $($worker.Name)"
+        # A part prints each skipped case as it happens, so a skip counts here even when the part ends without a verdict.
+        foreach ($line in $lines) {
+            if ($line.StartsWith('FAIL ', [StringComparison]::Ordinal)) { break }
+            if ($line.StartsWith('SKIP ', [StringComparison]::Ordinal)) { $skips.Add($line.Substring(5)) }
+        }
         # A part lists its failures directly before its verdict, each of them possibly over several lines. They are kept for the end.
         $failing = $false
         foreach ($line in ($lines | Select-Object -SkipLast 1)) {
@@ -71,7 +80,8 @@ try {
         foreach ($line in @(Read-PluriBotPartLines $worker.Errors)) { Write-Host $line }
         if (-not $ended) { $failures.Add("FAIL $($worker.Name): it still ran after $Minutes minutes and was stopped. Its last line: $verdict") }
         elseif ($worker.Process.ExitCode -eq 0 -and $verdict -cmatch $passing) { $passed += [int]$Matches[1] }
-        elseif ($worker.Process.ExitCode -ne 0 -and $failing -and $verdict -cmatch '^\d+ FAILED, (\d+) PASSED$') { $passed += [int]$Matches[1] }
+        elseif ($worker.Process.ExitCode -eq 0 -and $verdict -cmatch $skipping) { $passed += [int]$Matches[1] }
+        elseif ($worker.Process.ExitCode -ne 0 -and $failing -and $verdict -cmatch '^\d+ FAILED, (\d+) PASSED(?:, \d+ SKIPPED: .+)?$') { $passed += [int]$Matches[1] }
         elseif ($worker.Process.ExitCode -eq 0 -and $verdict.StartsWith('NO CASES IN THIS PART', [StringComparison]::Ordinal)) { continue }
         elseif ($filtered -and $verdict.StartsWith('NO CASES RAN', [StringComparison]::Ordinal)) { continue }
         else { $failures.Add("FAIL $($worker.Name): it ended without a verdict (exit $($worker.Process.ExitCode)). Its last line: $verdict") }
@@ -84,13 +94,14 @@ finally {
 
 if ($failures.Count -gt 0) {
     foreach ($failure in $failures) { Write-Host $failure }
-    Write-Host "$($failures.Count) FAILED, $passed PASSED"
+    Write-Host "$($failures.Count) FAILED, $passed PASSED$(if ($skips.Count -gt 0) { ", $($skips.Count) SKIPPED: $($skips -join '; ')" })"
     exit 1
 }
-if ($passed -eq 0) {
+if ($passed + $skips.Count -eq 0) {
     Write-Host 'NO CASES RAN: the run selected nothing.'
     exit 1
 }
-if ($filtered) { Write-Host "PARTIAL RUN PASSED ($passed): a filter selected the cases, so this run does not show that the whole suite passes." }
+if ($skips.Count -gt 0) { Write-Host "${prefix}PASSED WITH SKIPPED CASES ($passed passed, $($skips.Count) skipped): $($skips -join '; ')" }
+elseif ($filtered) { Write-Host "PARTIAL RUN PASSED ($passed): a filter selected the cases, so this run does not show that the whole suite passes." }
 else { Write-Host "ALL TESTS PASSED ($passed)" }
 exit 0

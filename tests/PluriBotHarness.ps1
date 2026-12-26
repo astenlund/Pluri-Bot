@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $UpdaterPath = [IO.Path]::GetFullPath($UpdaterPath)
 $script:Passed = 0
 $script:Failures = [System.Collections.Generic.List[string]]::new()
+$script:Skips = [System.Collections.Generic.List[string]]::new()
 $script:CasesSelected = 0
 $script:CasesRun = 0
 $script:PartNumber, $script:PartCount = [int[]]$Part.Split('/')
@@ -134,6 +135,16 @@ function ConvertTo-PluriBotUnwrappedText {
     return (($plain -split "`n" | ForEach-Object { $_.Trim().TrimStart('|').Trim() }) -join ' ')
 }
 
+# Ends the running case as skipped, for a case whose subject this machine or session cannot provide. The run's verdict names the case and the
+# reason, whether or not another case failed, and it is not the verdict of a full pass.
+function Skip-PluriBotCase {
+    param([Parameter(Mandatory=$true)][string]$Reason)
+
+    $skip = [OperationCanceledException]::new($Reason)
+    $skip.Data['PluriBotSkip'] = $true
+    throw $skip
+}
+
 function Invoke-PluriBotCase {
     param(
         [string]$Name,
@@ -160,8 +171,15 @@ function Invoke-PluriBotCase {
         Write-Host "PASS $Name"
     }
     catch {
-        $outcome = 'FAIL'
-        $script:Failures.Add("FAIL ${Name}: $($_.Exception.Message)")
+        if ($_.Exception.Data['PluriBotSkip']) {
+            $outcome = 'SKIP'
+            $script:Skips.Add("${Name}: $($_.Exception.Message)")
+            Write-Host "SKIP ${Name}: $($_.Exception.Message)"
+        }
+        else {
+            $outcome = 'FAIL'
+            $script:Failures.Add("FAIL ${Name}: $($_.Exception.Message)")
+        }
     }
     $script:CaseTimes.Add([pscustomobject]@{ Milliseconds = $clock.ElapsedMilliseconds; Name = $Name })
     Write-Host "TIME $($clock.ElapsedMilliseconds) $outcome $file $Name"
@@ -1152,11 +1170,12 @@ function Complete-PluriBotSuite {
     if ($script:Failures.Count -gt 0) {
         # Written on the summary's own stream, so that captured output keeps the failures ahead of it. Write-Error under ErrorActionPreference Stop would end the script after the first failure and hide the rest.
         foreach ($failure in $script:Failures) { Write-Host $failure }
-        Write-Host "$($script:Failures.Count) FAILED, $script:Passed PASSED"
+        Write-Host "$($script:Failures.Count) FAILED, $script:Passed PASSED$(if ($script:Skips.Count -gt 0) { ", $($script:Skips.Count) SKIPPED: $($script:Skips -join '; ')" })"
 
         return 1
     }
-    if (Test-PluriBotSuiteFiltered) { Write-Host "PARTIAL RUN PASSED ($script:Passed): a filter selected the cases, so this run does not show that the whole suite passes." }
+    if ($script:Skips.Count -gt 0) { Write-Host "$(if (Test-PluriBotSuiteFiltered) { 'PARTIAL RUN ' })PASSED WITH SKIPPED CASES ($script:Passed passed, $($script:Skips.Count) skipped): $($script:Skips -join '; ')" }
+    elseif (Test-PluriBotSuiteFiltered) { Write-Host "PARTIAL RUN PASSED ($script:Passed): a filter selected the cases, so this run does not show that the whole suite passes." }
     else { Write-Host "ALL TESTS PASSED ($script:Passed)" }
 
     return 0

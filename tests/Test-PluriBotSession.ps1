@@ -1626,8 +1626,13 @@ Invoke-PluriBotCase 'display identical new detections remain separate' {
 }
 
 Invoke-PluriBotCase 'display live inventory' {
-    # live-input: reads this machine's displays, not a fixture.
-    $actual = @(Get-PluriBotDisplayInventory)
+    # live-input: reads this machine's displays, not a fixture. Windows refuses the query with error 5 in a session without access to the
+    # console's displays, such as a disconnected one, and no other error is accepted. The release workflow accepts no skipped case.
+    try { $actual = @(Get-PluriBotDisplayInventory) }
+    catch [IO.InvalidDataException] {
+        if ($_.Exception.Message -cne 'QueryDisplayConfig failed with error 5.') { throw }
+        Skip-PluriBotCase 'Windows refused this session access to the displays (QueryDisplayConfig error 5).'
+    }
     Assert-PluriBotTrue ($actual.Count -gt 0) 'No active displays were returned on the current host.'
     foreach ($display in $actual) {
         Assert-PluriBotTrue (-not [string]::IsNullOrWhiteSpace([string]$display.ObservedName)) 'Active display has no observed name.'

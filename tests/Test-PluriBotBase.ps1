@@ -869,7 +869,7 @@ try {
         Assert-PluriBotTrue ((Get-Content -LiteralPath $output -Raw).Contains('workers 4 minutes 120')) 'The wrapper did not pass the number of workers and the time limit on.'
     }
 
-    Invoke-PluriBotCase 'suite runner adds up its parts, keeps every failure, fails a part that ends without a verdict or runs too long, and names a filtered run partial' {
+    Invoke-PluriBotCase 'suite runner adds up its parts, keeps every failure, fails a part that ends without a verdict or runs too long, and names a filtered run partial and a skipped case' {
         # Stub suites stand in for the two real ones beside a copy of the runner and the harness, and end as each round tells them to.
         $folder = Join-Path $script:ScratchRoot 'suite-runner'
         New-Item -ItemType Directory -Force $folder | Out-Null
@@ -878,6 +878,8 @@ try {
         $oneCase = '. (Join-Path $PSScriptRoot "PluriBotHarness.ps1") -UpdaterPath $UpdaterPath -Part $Part; try { Invoke-PluriBotCase "one" { } } finally { Remove-PluriBotSuiteScratch }; exit (Complete-PluriBotSuite)'
         # Two cases on the real harness, of which the filter of the last round selects one.
         $twoCases = $oneCase.Replace('Invoke-PluriBotCase "one" { }', 'Invoke-PluriBotCase "engine" { }; Invoke-PluriBotCase "other" { }')
+        $skippedCase = $oneCase.Replace('Invoke-PluriBotCase "one" { }', 'Invoke-PluriBotCase "one" { Skip-PluriBotCase "no display" }')
+        $skippedAndFailing = $skippedCase.Replace('"no display" }', '"no display" }; Invoke-PluriBotCase "two" { throw "broken" }')
         $rounds = @(
             [pscustomobject]@{ Name = 'passing'; Base = 'Write-Host "ALL TESTS PASSED (2)"; exit 0'; Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 0; Expected = @('ALL TESTS PASSED (5)') }
             [pscustomobject]@{ Name = 'failing'; Base = 'Write-Host "FAIL one: first line"; Write-Host "second line"; Write-Host "1 FAILED, 2 PASSED"; exit 1'; Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 1; Expected = @('FAIL one: first line', 'second line', '1 FAILED, 5 PASSED') }
@@ -885,6 +887,11 @@ try {
             [pscustomobject]@{ Name = 'overdue'; Base = 'Start-Sleep -Seconds 120'; Engine = 'Start-Sleep -Seconds 120'; Workers = 2; Minutes = 0; Filter = ''; ExitCode = 1; Expected = @('FAIL Test-PluriBotBase.ps1 1/1: it still ran after 0 minutes and was stopped. Its last line: ', 'FAIL Test-PluriBotEngine.ps1 1/1: it still ran after 0 minutes and was stopped. Its last line: ', '2 FAILED, 0 PASSED') }
             [pscustomobject]@{ Name = 'empty part'; Base = $oneCase; Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 8; Minutes = 5; Filter = ''; ExitCode = 0; Expected = @('ALL TESTS PASSED (19)') }
             [pscustomobject]@{ Name = 'unselected'; Base = 'Write-Host "NO CASES RAN: the run selected nothing."; exit 1'; Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 1; Expected = @('FAIL Test-PluriBotBase.ps1 1/1: it ended without a verdict (exit 1). Its last line: NO CASES RAN: the run selected nothing.', '1 FAILED, 3 PASSED') }
+            [pscustomobject]@{ Name = 'skipping'; Base = $skippedCase; Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 0; Expected = @('PASSED WITH SKIPPED CASES (3 passed, 1 skipped): one: no display') }
+            [pscustomobject]@{ Name = 'skipping beside a failure'; Base = $skippedCase; Engine = 'Write-Host "FAIL two: reason"; Write-Host "1 FAILED, 0 PASSED"; exit 1'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 1; Expected = @('FAIL two: reason', '1 FAILED, 0 PASSED, 1 SKIPPED: one: no display') }
+            [pscustomobject]@{ Name = 'skipping and failing in one part'; Base = $skippedAndFailing; Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 1; Expected = @('FAIL two: broken', '1 FAILED, 3 PASSED, 1 SKIPPED: one: no display') }
+            [pscustomobject]@{ Name = 'skipping without a verdict'; Base = $skippedCase.Replace('exit (Complete-PluriBotSuite)', 'Write-Host "stopped"; exit 3'); Engine = 'Write-Host "ALL TESTS PASSED (3)"; exit 0'; Workers = 2; Minutes = 5; Filter = ''; ExitCode = 1; Expected = @('FAIL Test-PluriBotBase.ps1 1/1: it ended without a verdict (exit 3). Its last line: stopped', '1 FAILED, 3 PASSED, 1 SKIPPED: one: no display') }
+            [pscustomobject]@{ Name = 'filtered to a skipped case'; Base = $skippedCase; Engine = 'Write-Host "NO CASES RAN: the run selected nothing."; exit 1'; Workers = 2; Minutes = 5; Filter = 'one'; ExitCode = 0; Expected = @('PARTIAL RUN PASSED WITH SKIPPED CASES (0 passed, 1 skipped): one: no display') }
             [pscustomobject]@{ Name = 'filtered'; Base = 'Write-Host "NO CASES RAN: the run selected nothing."; exit 1'; Engine = $twoCases; Workers = 2; Minutes = 5; Filter = 'engine'; ExitCode = 0; Expected = @('PARTIAL RUN PASSED (1): a filter selected the cases, so this run does not show that the whole suite passes.') }
         )
         # A suite reads the filters from its environment, where a filtered run of this suite has set them too.
@@ -1520,7 +1527,7 @@ try {
             foreach ($name in $filters) { [Environment]::SetEnvironmentVariable($name, $null) }
             $passed = & $run 'ALL TESTS PASSED (3)' 0
             Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.Text.Contains("The release suite passed on $($fixture.Candidate)")) "A passing run was refused: $($passed.Text)"
-            foreach ($row in @(@('PARTIAL RUN PASSED (3)', 0), @('1 FAILED, 2 PASSED', 1), @('ALL TESTS PASSED (3)', 1), @('', 0))) {
+            foreach ($row in @(@('PARTIAL RUN PASSED (3)', 0), @('PASSED WITH SKIPPED CASES (2 passed, 1 skipped): one: no display', 0), @('1 FAILED, 2 PASSED', 1), @('ALL TESTS PASSED (3)', 1), @('', 0))) {
                 $result = & $run $row[0] $row[1]
                 Assert-PluriBotTrue ($result.ExitCode -ne 0 -and $result.Text.Contains("The release suite did not pass: exit code $($row[1]), last line '$($row[0])'")) "A run that ended with '$($row[0])' and exit code $($row[1]) was not refused for it: $($result.Text)"
             }
