@@ -43,19 +43,19 @@ Decide each finding with the user (remove, generalize, move to a local-only file
 
 ### Run the release suite on four GitHub machines
 
-The test job of `.github/workflows/release.yml` runs the whole release suite on one GitHub-hosted runner, so the user waits for more than half an hour before they can approve a release. With four processes, the suite took 36 minutes in the [hosted run of 2026-12-25](https://github.com/astenlund/Pluri-Bot/actions/runs/51794037314) and 44 minutes in the [release run of engine v4](https://github.com/astenlund/Pluri-Bot/actions/runs/51929172269) on 2026-12-26. With two processes, it took 59 minutes on 2026-12-25. In the release run of v4, the times of the single cases added up to about 151 minutes. The cases of the process that ran the base suite added up to about 24 minutes, and those of each of the three processes that ran the engine suite to between 41 and 43 minutes. The longest case took more than 7 minutes, and no split of the cases can make the suite faster than its longest case.
+The test job of `.github/workflows/release.yml` runs the whole release suite on one GitHub-hosted runner, so a release waits for more than half an hour for its tests, also when the user has already approved it. With four processes, the suite took 36 minutes in the [hosted run of 2026-12-25](https://github.com/astenlund/Pluri-Bot/actions/runs/51794037314) and 44 minutes in the [release run of engine v4](https://github.com/astenlund/Pluri-Bot/actions/runs/51929172269) on 2026-12-26. With two processes, it took 59 minutes on 2026-12-25. In the release run of v4, the times of the single cases added up to about 151 minutes. The cases of the process that ran the base suite added up to about 24 minutes, and those of each of the three processes that ran the engine suite to between 41 and 43 minutes. The longest case took more than 7 minutes, and no split of the cases can make the suite faster than its longest case.
 
 Deal the cases out to four runners that work at the same time, each with one process for each logical processor. The estimate for the suite is 10 to 17 minutes, which is computed from the case times of the release run of v4 and not tested. The lower end needs a split that balances the case times. The suite deals the cases out in turn today, which gives the upper end. `tests/Test-PluriBotSuite.ps1` already deals the cases out to processes with the `-Part` parameter of the two suites, so it needs a way to run only one machine's share. More processes on one runner were not measured. The user agreed on 2026-12-26 to track this work.
 
-The release job must start only when the results together show a pass of the whole suite. So the check that `tools/Test-CandidateSuite.ps1` makes today must also hold across the machines:
+The release job must go on only when the results together show a pass of the whole suite. Today, `tools/Wait-CandidateTests.ps1` waits for the one job named `test` and reads the hashes of the tested build from the result that this job uploads, so it must then wait for every machine. The check that `tools/Test-CandidateSuite.ps1` makes today must also hold across the machines:
 
 - Every machine reported a pass, and together they ran every case exactly once. A share that is missing, or that selected no case, fails the run.
 - No machine skipped a case.
-- The checkout of every machine was still clean when its share ended.
+- On every machine, the checked-out commit and the source folders that the tool compares were unchanged when its share ended.
 - Every machine tested the same candidate commit, and its build had the same SHA-256 files as the build whose hashes the release job receives.
 - A rerun of only the failed jobs still leads to a complete result.
 
-Update the release procedure in `AGENTS.md`, which says that the suite runs on one hosted runner, in the same change. This work changes no engine bytes, so it needs no new engine version.
+Update the release procedure in `AGENTS.md`, which says that the suite runs on one hosted runner, in the same change. The decision "One hosted runner is enough" in [the record of the release workflow](features/release-workflow.md) then needs a note that this work replaced it. This work changes no engine bytes, so it needs no new engine version.
 
 ## History
 

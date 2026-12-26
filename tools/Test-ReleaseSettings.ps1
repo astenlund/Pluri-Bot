@@ -1,7 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Run by the release workflow, first in the test job and again after the approval, and by Set-ReleaseSettings.ps1 -Apply: refuses unless
+# Run by the release workflow, first in a job of its own and again before the tag, and by Set-ReleaseSettings.ps1 -Apply: refuses unless
 # GitHub holds the settings that the release procedure relies on. GitHub creates an environment that a workflow names but nobody has set
 # up, and such an environment asks for no approval, so the workflow never takes the settings for granted. A setting that cannot be read
 # refuses. GitHub shows the exceptions of a ruleset only to someone who may edit it, so the workflow checks the rest of each ruleset and

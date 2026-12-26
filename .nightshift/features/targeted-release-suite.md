@@ -22,7 +22,7 @@ DLSS5-Bot dropped the targeted run after its engine cases had moved to Pluri-Bot
 ## Why it could still help here
 
 - Pluri-Bot now holds the engine cases that made DLSS5-Bot's suite long. By default, the full suite keeps about half of the logical processors busy for many minutes.
-- The [release workflow](release-workflow.md) runs the full suite on a GitHub-hosted runner for every candidate. On 2026-12-25, the suite took 36 minutes there with four worker processes, one for each logical processor of the runner. A shorter run would shorten the wait before the user can approve a release.
+- The [release workflow](release-workflow.md) runs the full suite on a GitHub-hosted runner for every candidate. On 2026-12-25, the suite took 36 minutes there with four worker processes, one for each logical processor of the runner. A shorter run would shorten the time from the push of a candidate to its release.
 
 ## Objections
 

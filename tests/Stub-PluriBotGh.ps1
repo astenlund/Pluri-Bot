@@ -4,9 +4,9 @@
 # arguments as one JSON array line to the log, then takes the first rule whose match (a regex over the arguments joined with single spaces)
 # matches and whose times, when given, are not used up. The rule's stdout goes to the pipeline, as gh's output would, and its exit code
 # becomes the call's. A rule with files answers `release download`: it writes each named file whose name a --pattern argument names into
-# the --dir argument, from the path the plan gives. A rule with throw ends the call with a terminating error carrying that message, as gh
-# does in a session that sets $PSNativeCommandUseErrorActionPreference or when the author stops it. A call that no rule answers fails with
-# exit 99.
+# the --dir argument, from the path the plan gives. For `run download`, which fetches a whole artifact, it writes every named file. A rule
+# with throw ends the call with a terminating error carrying that message, as gh does in a session that sets
+# $PSNativeCommandUseErrorActionPreference or when the author stops it. A call that no rule answers fails with exit 99.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -30,7 +30,7 @@ for ($index = 0; $index -lt $rules.Count; $index++) {
         $directory = $arguments[[Array]::IndexOf($arguments, '--dir') + 1]
         $patterns = @(for ($at = 0; $at -lt $arguments.Count - 1; $at++) { if ($arguments[$at] -ceq '--pattern') { $arguments[$at + 1] } })
         foreach ($name in $rule['files'].Keys) {
-            if ($name -cin $patterns) { [IO.File]::Copy($rule['files'][$name], (Join-Path $directory $name), $true) }
+            if ($arguments[0] -ceq 'run' -or $name -cin $patterns) { [IO.File]::Copy($rule['files'][$name], (Join-Path $directory $name), $true) }
         }
     }
     if ($rule.ContainsKey('throw')) { throw [string]$rule['throw'] }

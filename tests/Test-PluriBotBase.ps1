@@ -1506,6 +1506,54 @@ try {
         Assert-PluriBotTrue ($ignored.ExitCode -ne 0 -and $ignored.Text.Contains('lets administrators bypass') -and $ignored.Text.Contains('GitHub does not hold every setting yet')) "The settings tool passed although GitHub ignored a setting: $($ignored.Text)"
     }
 
+    Invoke-PluriBotCase 'release approval step waits for the tests, goes on only when they passed and hands over the tested build' {
+        $fixture = New-PluriBotReleaseToolsFixture -Name 'release-wait'
+        $commit = 'a' * 40
+        $tested = Join-Path $fixture.Root 'tested.json'
+        $output = Join-Path $fixture.Root 'step-output.txt'
+        $jobs = { param([string]$Status, $Conclusion, [int]$Times = 0) $rule = @{ match = '^api repos/astenlund/Pluri-Bot/actions/runs/5/attempts/11/jobs[?]per_page=100$'; stdout = (ConvertTo-Json -Compress -Depth 4 @{ jobs = @(@{ name = 'release'; status = 'in_progress'; conclusion = $null }, @{ name = 'test'; status = $Status; conclusion = $Conclusion }) }) }; if ($Times -gt 0) { $rule['times'] = $Times }; $rule }
+        $artifacts = { param([string[]]$Names) @{ match = '^api repos/astenlund/Pluri-Bot/actions/runs/5/artifacts[?]per_page=100$'; stdout = (ConvertTo-Json -Compress -Depth 4 @{ artifacts = @($Names | ForEach-Object { @{ name = $_ } }) }) } }
+        # Attempt 11 runs the tests again after the attempts 2 and 10.
+        $listed = & $artifacts @('tested-candidate-11', 'suite-output-11', 'tested-candidate-10', 'tested-candidate-2')
+        $fetch = { param([int]$From) @{ match = "^run download 5 --repo astenlund/Pluri-Bot --name tested-candidate-$From --dir "; files = @{ 'tested.json' = $tested } } }
+        $download = & $fetch 11
+        $wait = {
+            param([object[]]$Rules, [string]$TestedCommit = $commit, [int]$Minutes = 5)
+
+            Remove-Item -LiteralPath $output -Force -ErrorAction SilentlyContinue
+            [IO.File]::WriteAllText($tested, (ConvertTo-Json @{ commit = $TestedCommit; main = 'b' * 40; engine_sha256 = 'c' * 64; base_sha256 = 'd' * 64 }))
+
+            return Invoke-PluriBotReleaseTool -Fixture $fixture -Tool 'Wait-CandidateTests.ps1' -Arguments @('-Run', '5', '-Attempt', '11', '-Commit', $commit, '-OutputPath', $output, '-Minutes', $Minutes, '-PollSeconds', '0') -Rules $Rules
+        }
+        # GitHub leaves the first question of each kind unanswered. When it answers the second, the tests still run, and later their result is
+        # not listed yet.
+        $unanswered = @(@{ match = '/jobs[?]'; times = 1; exit = 1 }, @{ match = '/artifacts[?]'; times = 1; exit = 1 }, @{ match = '^run download '; times = 1; exit = 1 })
+        $unlisted = & $artifacts @('suite-output-11')
+        $unlisted['times'] = 1
+        $passed = & $wait @($unanswered + @((& $jobs 'in_progress' $null 1), (& $jobs 'completed' 'success'), $unlisted, $listed, $download))
+        Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.Text.Contains("The tests of $commit passed.")) "The step did not go on after the tests passed: $($passed.Text)"
+        Assert-PluriBotEqual ([string[]]@("main=$('b' * 40)", "engine_sha256=$('c' * 64)", "base_sha256=$('d' * 64)") -join '|') ([IO.File]::ReadAllLines($output) -join '|') 'The step did not hand over the tested build.'
+        Assert-PluriBotEqual 3 @($passed.Calls | Where-Object { $_.Contains('/jobs?') }).Count 'The step did not ask again while the tests ran.'
+        # When attempt 11 runs only the release job again, GitHub lists the test job as passed at once, and the newest result is attempt 10's.
+        $again = & $wait @((& $jobs 'completed' 'success'), (& $artifacts @('tested-candidate-2', 'tested-candidate-10')), (& $fetch 10))
+        Assert-PluriBotTrue ($again.ExitCode -eq 0 -and $again.Text.Contains("The tests of $commit passed.")) "A rerun of only the release job did not find the earlier tests: $($again.Text)"
+        foreach ($conclusion in @('failure', 'cancelled', 'skipped', 'timed_out')) {
+            $failed = & $wait @((& $jobs 'completed' $conclusion), $listed, $download)
+            Assert-PluriBotTrue ($failed.ExitCode -ne 0 -and $failed.Text.Contains("The test job ended with '$conclusion'") -and -not (Test-Path -LiteralPath $output)) "A test job that ended with $conclusion did not stop the release: $($failed.Text)"
+        }
+        foreach ($row in @(
+                @(@((& $jobs 'in_progress' $null)), 'The test job was not seen to end after 0 minutes'),
+                @(@(@{ match = '/jobs[?]'; stdout = '{"jobs":[]}' }), 'The test job was not seen to end after 0 minutes'),
+                @(@((& $jobs 'completed' 'success'), @{ match = '/artifacts[?]'; exit = 1 }), 'The result of the test job was not listed after 0 minutes'),
+                @(@((& $jobs 'completed' 'success'), $listed, @{ match = '^run download '; exit = 1 }), 'The result of the test job could not be downloaded after 0 minutes'),
+                @(@((& $jobs 'completed' 'success'), (& $artifacts @('suite-output-11'))), 'The result of the test job was not listed after 0 minutes'))) {
+            $stopped = & $wait $row[0] $commit 0
+            Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains($row[1]) -and -not (Test-Path -LiteralPath $output)) "The step did not stop with '$($row[1])': $($stopped.Text)"
+        }
+        $other = & $wait @((& $jobs 'completed' 'success'), $listed, $download) ('e' * 40)
+        Assert-PluriBotTrue ($other.ExitCode -ne 0 -and $other.Text.Contains("The test job tested $('e' * 40), not the candidate") -and -not (Test-Path -LiteralPath $output)) "Tests of another commit did not stop the release: $($other.Text)"
+    }
+
     Invoke-PluriBotCase 'release suite step passes only a whole run that ended with the full verdict on an unchanged checkout' {
         $fixture = New-PluriBotCandidateFixture -Name 'candidate-suite'
         $runner = Join-Path $fixture.Root 'stub\Stub-Runner.ps1'

@@ -1,8 +1,9 @@
 name: Engine release
 
-# A pushed candidate branch r/v<n> is built and tested on a hosted runner. Once the user approves the release environment, the release job
-# commits the release record to main, creates the tag v<n>, publishes the release, reads it back, records the outcomes on main and deletes
-# the candidate branch. The release procedure in AGENTS.md says what comes before the push, what the approval covers and how to recover.
+# A pushed candidate branch r/v<n> is built and tested on a hosted runner. The user can approve the release environment while
+# the tests run. Once the user has approved and the tests have passed, the release job commits the release record to main, creates the tag v<n>,
+# publishes the release, reads it back, records the outcomes on main and deletes the candidate branch. The release procedure in AGENTS.md
+# says what comes before the push, what the approval covers and how to recover.
 on:
   push:
     branches:
@@ -14,24 +15,31 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # GitHub gives a job the secrets of its environment when the job starts. Without the approval rule, the release job would start unapproved
+  # and get the deploy key, so the other jobs start only after this check.
+  settings:
     runs-on: windows-latest
-    # The suite took 36 minutes on this runner on 2026-12-25, and Test-CandidateSuite.ps1 ends it after 120.
-    timeout-minutes: 150
-    outputs:
-      main: ${{ steps.candidate.outputs.main }}
-      engine_sha256: ${{ steps.build.outputs.engine_sha256 }}
-      base_sha256: ${{ steps.build.outputs.base_sha256 }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Check that the approval and the tag rules are in force
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/Test-ReleaseSettings.ps1
+
+  test:
+    needs: settings
+    runs-on: windows-latest
+    # The suite took 36 minutes on this runner on 2026-12-25, and Test-CandidateSuite.ps1 ends it after 120.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Check that the candidate can be released
         id: candidate
         shell: pwsh
@@ -61,10 +69,29 @@ jobs:
           name: suite-output-${{ github.run_attempt }}
           path: ${{ runner.temp }}/suite-output.txt
           if-no-files-found: ignore
+      # The release job tags only the build that this file names, so it is written only after every test has passed.
+      - name: Write down what was tested
+        shell: pwsh
+        env:
+          TESTED_MAIN: ${{ steps.candidate.outputs.main }}
+          ENGINE_SHA256: ${{ steps.build.outputs.engine_sha256 }}
+          BASE_SHA256: ${{ steps.build.outputs.base_sha256 }}
+        run: >-
+          [ordered]@{ commit = $env:GITHUB_SHA; main = $env:TESTED_MAIN; engine_sha256 = $env:ENGINE_SHA256; base_sha256 = $env:BASE_SHA256 }
+          | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/tested.json"
+      - name: Upload what was tested
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tested.json
+          if-no-files-found: error
 
+  # This job does not need the test job, because GitHub would then ask for the approval only after the tests. It waits for them itself.
   release:
-    needs: test
+    needs: settings
     runs-on: windows-latest
+    # Wait-CandidateTests.ps1 waits for up to 180 minutes.
+    timeout-minutes: 240
     # The environment holds the deploy key and names the user as its required reviewer, so nothing below can start before the approval.
     environment: release
     permissions:
@@ -74,12 +101,20 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_RECORDS: ${{ github.workspace }}/../release-records
     steps:
+      # This checkout holds no key, so no key lies on the disk while the tests run.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # Without the key, the checkout below would keep the job's own token, and the pushes would use that instead.
       - name: Refuse to go on without the deploy key
         shell: pwsh
         env:
           DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
         run: if ([string]::IsNullOrWhiteSpace($env:DEPLOY_KEY)) { throw 'The environment release holds no secret RELEASE_DEPLOY_KEY. Run tools/Set-ReleaseSettings.ps1 first.' }
+      - name: Wait until the tests have passed
+        id: tested
+        shell: pwsh
+        run: ./tools/Wait-CandidateTests.ps1 -Run $env:GITHUB_RUN_ID -Attempt $env:GITHUB_RUN_ATTEMPT -Commit $env:GITHUB_SHA -OutputPath $env:GITHUB_OUTPUT
       # The deploy key stays in the checkout's Git configuration, so it makes every push below, the tag included.
       - uses: actions/checkout@v7
         with:
@@ -95,9 +130,9 @@ jobs:
         id: tag
         shell: pwsh
         env:
-          TESTED_MAIN: ${{ needs.test.outputs.main }}
-          ENGINE_SHA256: ${{ needs.test.outputs.engine_sha256 }}
-          BASE_SHA256: ${{ needs.test.outputs.base_sha256 }}
+          TESTED_MAIN: ${{ steps.tested.outputs.main }}
+          ENGINE_SHA256: ${{ steps.tested.outputs.engine_sha256 }}
+          BASE_SHA256: ${{ steps.tested.outputs.base_sha256 }}
         run: |
           ./tools/Push-EngineTag.ps1 -Branch $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA -Main $env:TESTED_MAIN -EngineSha256 $env:ENGINE_SHA256 -BaseSha256 $env:BASE_SHA256
           "tag=$($env:GITHUB_REF_NAME.Substring(2))" >> $env:GITHUB_OUTPUT
