@@ -39,6 +39,24 @@ An audit of every tracked file, the commit messages and the pushed history on 20
 
 Decide each finding with the user (remove, generalize, move to a local-only file, or keep as a decided exception), edit the current text, and decide separately whether any of it justifies a history rewrite. Consider whether `tools/Invoke-PrivacySweep.ps1` should also catch references to private local state. A subagent audited the repository at the user's request on 2026-12-09. The audit report is gone, so this entry is its only record. Reviewers on 2026-12-09 added the clones' parent folder in the design and the builder feature, the switchover passages in `spec-triage.md` and the two passages in `records/import.md`.
 
+## Release workflow
+
+### Run the release suite on four GitHub machines
+
+The test job of `.github/workflows/release.yml` runs the whole release suite on one GitHub-hosted runner, so the user waits for more than half an hour before they can approve a release. With four processes, the suite took 36 minutes in the [hosted run of 2026-12-25](https://github.com/astenlund/Pluri-Bot/actions/runs/51794037314) and 44 minutes in the [release run of engine v4](https://github.com/astenlund/Pluri-Bot/actions/runs/51929172269) on 2026-12-26. With two processes, it took 59 minutes on 2026-12-25. In the release run of v4, the times of the single cases added up to about 151 minutes. The cases of the process that ran the base suite added up to about 24 minutes, and those of each of the three processes that ran the engine suite to between 41 and 43 minutes. The longest case took more than 7 minutes, and no split of the cases can make the suite faster than its longest case.
+
+Deal the cases out to four runners that work at the same time, each with one process for each logical processor. The estimate for the suite is 10 to 17 minutes, which is computed from the case times of the release run of v4 and not tested. The lower end needs a split that balances the case times. The suite deals the cases out in turn today, which gives the upper end. `tests/Test-PluriBotSuite.ps1` already deals the cases out to processes with the `-Part` parameter of the two suites, so it needs a way to run only one machine's share. More processes on one runner were not measured. The user agreed on 2026-12-26 to track this work.
+
+The release job must start only when the results together show a pass of the whole suite. So the check that `tools/Test-CandidateSuite.ps1` makes today must also hold across the machines:
+
+- Every machine reported a pass, and together they ran every case exactly once. A share that is missing, or that selected no case, fails the run.
+- No machine skipped a case.
+- The checkout of every machine was still clean when its share ended.
+- Every machine tested the same candidate commit, and its build had the same SHA-256 files as the build whose hashes the release job receives.
+- A rerun of only the failed jobs still leads to a complete result.
+
+Update the release procedure in `AGENTS.md`, which says that the suite runs on one hosted runner, in the same change. This work changes no engine bytes, so it needs no new engine version.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
