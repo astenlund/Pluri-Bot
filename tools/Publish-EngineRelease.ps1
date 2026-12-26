@@ -3,7 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Run by the release workflow after the user has approved the release and the draft exists. It checks the draft's files against the release record at the remote tag and checks
-# that the engine version is still higher than every published one. After publication, it downloads the files again into a scratch
+# that the engine version is still higher than every published one and that the author has not given it up. After publication, it downloads the files again into a scratch
 # folder and moves them into the readback folder only once they match the record. A retry reads back a release that an earlier attempt
 # published. publication.json records the readback as pass, fail (a file is missing or differs from the record) or
 # unanswered (the download or a local file operation failed before the comparison ended), and an unanswered readback keeps a passing readback recorded earlier for the same hashes, or a failing readback recorded earlier for the tag

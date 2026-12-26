@@ -64,11 +64,12 @@ The release workflow (`.github/workflows/release.yml`) tests, tags and publishes
 
 ### When a run fails
 
-Four rules hold in every case below:
+Five rules hold in every case below:
 
 - Recover only the run that still counts. Before the tag exists, that is the run of the commit that the branch `r/v<n>` names on GitHub now. After the tag exists, it is the run whose candidate the tag records. An older run of another candidate stays refused and needs no action.
 - A version is finished when its passing readback is on `main`.
-- Before you give up a version, cancel its run on GitHub if the run has not ended, and wait until it has. Do not rerun its jobs afterwards. An approved run goes on to publish the version whatever you write in the record on `main`.
+- Only a version whose tag exists can be given up. Before the tag exists, fix the problem on the same branch and keep the version.
+- Before you give up a version, cancel its run on GitHub if the run has not ended, and wait until it has. Do not rerun its jobs afterwards. The workflow refuses to publish a draft when `superseded` is filled in in the version's record on `main`. That check does not replace the cancellation, because a run can publish the version if you fill in the field just after the check. When the run has ended, look on GitHub whether the release is published, because a run can still publish it while GitHub cancels the run. Fill in `superseded` in either case. If the release is not published, delete its draft if there is one. If it is published, leave it in place, and ask the user whether to warn the downstream projects.
 - A version covers only the commits that its tag holds. If the candidate branch names a newer commit after the tag exists, that commit needs a new engine version and a branch of its own. Finish or give up the tagged version first, and then take the commit through the whole procedure.
 
 The cases are:

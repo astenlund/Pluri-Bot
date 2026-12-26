@@ -7,10 +7,11 @@ $ErrorActionPreference = 'Stop'
 # engine version, the build is the release kind from a clean tree at the tagged commit (not checked with -Assets, which has no build), the
 # engine file and the hello-world base are present with the SHA-256 the record names, with -Assets each .sha256 file names its file's SHA-256,
 # and, unless -Offline, the engine version is higher than every published engine release's, read through gh; a listing that cannot be read
-# refuses. With -Assets, the listing must also show that the draft holds these four files and no other. With -AllowPublished, a rerun of the
-# workflow passes the check for a higher version when the tag's own release is already published: it publishes nothing any more, so a
-# higher version that came out meanwhile must not keep it from its readback. -RecordPath reads a release record other than
-# records/releases/<tag>.json, as the suite passes a fixture. Prints each refusal and exits 1 when there is any.
+# refuses. With -Assets, the listing must also show that the draft holds these four files and no other. Unless -Offline, the checks also
+# refuse a version that the author has given up, which the record on main shows with a filled-in superseded, and a record there that cannot
+# be read. With -AllowPublished, a rerun of the workflow passes the check for a higher version and the check of the record on main when the
+# tag's own release is already published: it publishes nothing any more, so neither must keep it from its readback. -RecordPath
+# reads a release record other than records/releases/<tag>.json, as the suite passes a fixture. Prints each refusal and exits 1 when there is any.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $refusals = [Collections.Generic.List[string]]::new()
 $match = [regex]::Match($Tag, '\Av([1-9][0-9]{0,8})\z')
@@ -55,6 +56,15 @@ if (-not $Offline) {
         $versions = @($listing | Where-Object { -not $_.draft } | ForEach-Object { $m = [regex]::Match($_.tag, '\Av([1-9][0-9]{0,8})\z'); if ($m.Success) { [int]$m.Groups[1].Value } })
         $published = $AllowPublished -and $versions -contains $version
         if (-not $published -and @($versions | Where-Object { $_ -ge $version }).Count -gt 0) { $refusals.Add("Engine version $version is not higher than every published engine release.") }
+        if (-not $published) {
+            # The tag's own record never changes, so only the record on main can show that the author has given the version up.
+            $mainText = & gh api ('repos/' + $script:PluriBotReleaseRepository + '/contents/records/releases/' + $Tag + '.json?ref=refs%2Fheads%2Fmain') -H 'Accept: application/vnd.github.raw+json' | Out-String
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mainText)) { $refusals.Add("The release record of $Tag on main could not be read, so whether the version has been given up is unknown.") }
+            else {
+                $superseded = ($mainText | ConvertFrom-Json -DateKind String).superseded
+                if ($null -ne $superseded) { $refusals.Add("Engine version $version has been given up: superseded in its release record on main says '$superseded'.") }
+            }
+        }
     }
 }
 foreach ($refusal in $refusals) { "REFUSED $refusal" }

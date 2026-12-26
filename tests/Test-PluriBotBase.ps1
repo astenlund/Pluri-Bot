@@ -1160,11 +1160,21 @@ try {
         [IO.File]::WriteAllText((Join-Path $wrongChecksum 'engine.cmd.sha256'), $other + "  engine.cmd`r`n", [Text.ASCIIEncoding]::new())
         & $refuses (& $check -BuildDirectory $wrongChecksum -Extra @('-Offline', '-Assets')) "The draft's engine.cmd.sha256 names $other" 'a draft whose checksum file names another hash'
         # The published versions: drafts do not count, a published release at or above the tag's version refuses, and so does a listing that cannot be read.
-        & $passes (& $check -Extra @() -Rules @(& $listed @((& $published 'v6' $false), (& $published $tag $true), (& $published 'v9' $true)))) 'a version above every published release'
+        $mainRecord = "^api repos/astenlund/Pluri-Bot/contents/records/releases/$tag[.]json[?]ref=refs%2Fheads%2Fmain "
+        $onMain = { param([hashtable]$Change = @{}) @{ match = $mainRecord; stdout = (New-PluriBotReleaseRecordText -Fixture $fixture -Tag $tag -Change $Change) } }
+        $drafted = & $listed @((& $published 'v6' $false), (& $published $tag $true), (& $published 'v9' $true))
+        & $passes (& $check -Extra @() -Rules @($drafted, (& $onMain))) 'a version above every published release'
         foreach ($version in @('v7', 'v8')) {
-            & $refuses (& $check -Extra @() -Rules @(& $listed @((& $published 'v6' $false), (& $published $version $false)))) "Engine version 7 is not higher than every published engine release." "a published $version"
+            & $refuses (& $check -Extra @() -Rules @((& $listed @((& $published 'v6' $false), (& $published $version $false))), (& $onMain))) "Engine version 7 is not higher than every published engine release." "a published $version"
         }
         & $refuses (& $check -Extra @() -Rules @(@{ match = $listing; exit = 1 })) "Pluri-Bot's release listing could not be read." 'an unreadable listing'
+        # A version that the author has given up is refused by the record on main, although the record at the tag never shows it. So is a
+        # version whose record there cannot be read. A rerun of a published release still passes, because only its readback is left.
+        $givenUp = & $onMain @{ superseded = 'v8 fixes a defect' }
+        & $refuses (& $check -Extra @() -Rules @($drafted, $givenUp)) "Engine version 7 has been given up: superseded in its release record on main says 'v8 fixes a defect'." 'a version that was given up'
+        & $refuses (& $check -Extra @('-AllowPublished') -Rules @($drafted, $givenUp)) 'Engine version 7 has been given up' 'a rerun of a draft that was given up'
+        & $refuses (& $check -Extra @() -Rules @($drafted, @{ match = $mainRecord; exit = 1 })) "The release record of $tag on main could not be read" 'an unreadable record on main'
+        & $passes (& $check -Extra @('-AllowPublished') -Rules @((& $listed @(& $published $tag $false)), $givenUp)) 'a rerun of a published release that was given up'
     }
 
     Invoke-PluriBotCase 'publication publishes only a draft that passes the release checks and reads back through a scratch folder, keeping a passing or failing readback over a failed retry' {
@@ -1222,6 +1232,10 @@ try {
         Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains("The release checks refused the draft $tag.")) "The publication did not stop over a draft the checks refuse: $($refused.Text)"
         Assert-PluriBotEqual ((& $edits $refused) -join ' | ') '' 'The publication published a draft the checks refused.'
         Assert-PluriBotEqual (& $outcomeOf $records) 'none' 'The publication recorded a readback of a draft it did not publish.'
+        # A version that was given up after its draft was created is never published.
+        $givenUp = @{ match = ($record.match + '[?]ref=refs%2Fheads%2Fmain '); stdout = (New-PluriBotReleaseRecordText -Fixture $fixture -Tag $tag -Change @{ superseded = 'v8 fixes a defect' }) }
+        $abandoned = & $run $records @($givenUp, $record, (& $view $true), $listing, (& $draftFiles $built), $edit, (& $readbackFiles $built))
+        Assert-PluriBotTrue ($abandoned.ExitCode -ne 0 -and $abandoned.Text.Contains('Engine version 7 has been given up') -and @(& $edits $abandoned).Count -eq 0) "The publication did not stop over a version that was given up: $($abandoned.Text)"
         # Publishing a draft publishes every file it holds, so a file beside the four checked ones stops it.
         $extra = @{ match = $listing.match; stdout = (New-PluriBotReleaseListingAnswer -Releases @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names + 'notes.txt' })) }
         $attached = & $run $records @($record, (& $view $true), $extra, (& $draftFiles $built), $edit, (& $readbackFiles $built))
