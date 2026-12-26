@@ -919,6 +919,37 @@ try {
         Assert-PluriBotEqual @($lines)[-1] $round.Expected[-1] 'The harness did not name a filtered run partial.'
     }
 
+    Invoke-PluriBotCase 'privacy sweep called by another script reads every item, finds the terms in them and ends with its own exit code' {
+        $root = Join-Path $script:ScratchRoot 'sweep-from-script'
+        $null = New-Item -ItemType Directory -Force $root
+        $terms = Join-Path $script:ScratchRoot 'sweep-from-script-terms.txt'
+        [IO.File]::WriteAllText($terms, "zzfixturetermzz`r`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText((Join-Path $root 'notes.txt'), "zzfixturetermzz`r`n", [Text.UTF8Encoding]::new($false))
+        $null = & git -C $root init -q
+        $null = & git -C $root add -A
+        # Committed without running hooks, as the release tool fixtures are.
+        $tree = (& git -C $root write-tree | Out-String).Trim()
+        $commit = (& git -C $root -c user.name=fixture -c user.email=fixture@example.invalid commit-tree $tree -m 'zzfixturetermzz' | Out-String).Trim()
+        $null = & git -C $root update-ref HEAD $commit
+        $clean = (& git -C $root -c user.name=fixture -c user.email=fixture@example.invalid commit-tree $tree -p $commit -m 'fixture' | Out-String).Trim()
+        $caller = Join-Path $script:ScratchRoot 'sweep-caller.ps1'
+        [IO.File]::WriteAllText($caller, "param([string]`$Sweep, [string]`$Terms, [string]`$Root, [string]`$Revision = '', [string]`$Range = '')`r`n& `$Sweep -TermsPath `$Terms -Root `$Root -Revision `$Revision -Range `$Range`r`nexit `$LASTEXITCODE`r`n", [Text.UTF8Encoding]::new($false))
+        $short = $commit.Substring(0, 12)
+        $rows = @(
+            [pscustomobject]@{ Name = 'a range'; Arguments = @('-Range', $commit); Hits = @("HIT $short message (term 1, 1)", "HIT $short notes.txt (term 1, 1)"); ExitCode = 1 }
+            [pscustomobject]@{ Name = 'a revision'; Arguments = @('-Revision', $commit); Hits = @('HIT notes.txt (term 1, 1)'); ExitCode = 1 }
+            [pscustomobject]@{ Name = 'the working tree'; Arguments = @(); Hits = @('HIT notes.txt (term 1, 1)'); ExitCode = 1 }
+            # Git cannot read this range as the one commit that the publication notice asks for, and that failure must not become the exit code.
+            [pscustomobject]@{ Name = 'a range without hits whose notice fails'; Arguments = @('-Range', ($clean + '^!')); Hits = @(); ExitCode = 0 }
+        )
+        foreach ($row in $rows) {
+            $arguments = $row.Arguments
+            $output = @(& pwsh -NoProfile -File $caller -Sweep (Join-Path $PSScriptRoot '..\tools\Invoke-PrivacySweep.ps1') -Terms $terms -Root $root @arguments 2>&1 | ForEach-Object { [string]$_ })
+            $code = $LASTEXITCODE
+            Assert-PluriBotTrue ($code -eq $row.ExitCode -and ($output -join "`n").Contains(": $($row.Hits.Count) hits, 0 exempt") -and (@($output | Where-Object { $_.StartsWith('HIT ', [StringComparison]::Ordinal) }) -join '|') -ceq ($row.Hits -join '|')) "The sweep of $($row.Name), called by another script, did not end with its hits and its exit code (exit ${code}): $($output -join ' | ')"
+        }
+    }
+
     Invoke-PluriBotCase 'privacy sweep reports an engine version that the swept commit declares without a recorded publication, and passes on its exit code' {
         $root = Join-Path $script:ScratchRoot 'sweep-engine-notice'
         $null = New-Item -ItemType Directory -Force (Join-Path $root 'engine'), (Join-Path $root 'records\releases')
