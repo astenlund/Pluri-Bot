@@ -25,4 +25,4 @@ The user confirmed the scope and the first of these decisions on 2026-12-25. The
 
 ## What the tests cannot show
 
-The suite runs the workflow's tools against a stub `gh` and a local Git remote. GitHub's own parts first run in a real release: the approval, the deploy key, the two rulesets, the tag push, the publication and the readback. The user has left open which engine release is the first to use the workflow (2026-12-23).
+The suite runs the workflow's tools against a stub `gh` and a local Git remote. GitHub's own parts run only in a real release: the approval, the deploy key, the two rulesets, the tag push, the publication and the readback. The first was the [release of engine v4](https://github.com/astenlund/Pluri-Bot/actions/runs/51929172269) on 2026-12-26, in which every step passed.
