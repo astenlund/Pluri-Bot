@@ -35,3 +35,10 @@ The user asked on 2026-12-26 to be able to approve while the tests run, on the c
 ## What the tests cannot show
 
 The suite runs the workflow's tools against a stub `gh` and a local Git remote. It does not cover GitHub's own parts: the approval, the deploy key, the two rulesets, the tag push, the publication and the readback. They first worked together in the [release of engine v4](https://github.com/astenlund/Pluri-Bot/actions/runs/51929172269) on 2026-12-26, in which every step passed. That release still used the approval after the tests, so the next release is the first with the early approval.
+
+DLSS5-Bot tried the early approval on 2026-12-26 in a [trial run](https://github.com/astenlund/DLSS5-Bot/actions/runs/51939465700) on a temporary branch, which has since been deleted. It reported the results in the inbox report `2026-12-26-dlss5-bot-early-approval-trial.md`:
+
+- The user approved while the test job ran. The release job started, waited until the test job had passed, and then succeeded.
+- After the run had succeeded, a rerun of only the release job asked for the approval again. GitHub's list of the jobs of the new attempt also held the test job, with its earlier result, so the release job succeeded although the tests did not run again. `tools/Wait-CandidateTests.ps1` relies on this list.
+
+The trial was one run, and DLSS5-Bot found nothing in GitHub's documentation that promises that the list holds such a job. If the list lacks the test job, `tools/Wait-CandidateTests.ps1` asks again until its time limit, and then the release job stops before its tag step. The trial had no deploy key and no settings job, and its release job used no artifact from the test job. Its environment also had the setting `deployment: false`, which Pluri-Bot's workflow does not use. It did not try a rerun after a failed job or after a rejected approval.
