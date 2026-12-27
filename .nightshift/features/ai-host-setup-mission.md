@@ -4,7 +4,7 @@ A new mission would install an AI host on a computer that has none (user idea, 2
 
 The feature has three slices:
 
-1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing.
+1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5, and the section "PowerShell 7 offer as built" describes it.
 2. **Install and sign in.** The setup mission installs an AI host, signs the user in and offers clean-up. It waits for the scripted execution mode.
 3. **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
 
@@ -22,7 +22,7 @@ The user settled these decisions on 2026-12-26 and 2026-12-27.
 
 PowerShell 7:
 
-- The engine needs PowerShell 7, and Windows includes only Windows PowerShell 5.1. Today the wrapper exits without a message when it cannot find `pwsh.exe`. Instead, the wrapper says what is missing, asks the user, installs PowerShell 7 from Microsoft's official source and continues. When nobody can answer, it installs nothing and explains how to get PowerShell 7.
+- The engine needs PowerShell 7, and Windows includes only Windows PowerShell 5.1. Up to engine v4, the wrapper exited without a message when it could not find `pwsh.exe`. Instead, the wrapper says what is missing, asks the user, installs PowerShell 7 from Microsoft's official source and continues. When nobody can answer, it installs nothing and explains how to get PowerShell 7.
 - The package records that it installed PowerShell 7, so that clean-up can tell.
 
 Hosts and sign-in:
@@ -45,8 +45,20 @@ Failures:
 - A setting in the package, which the person who packages the bot chooses, says whether an agent may take over after a failed step. If the setting allows it and a host is available, the engine shows the failure and asks the person at the computer. When nobody can answer, the run fails. A host that is signed out does not count as available.
 - A package that does not carry this mission still stops when it finds no host, but its message also mentions the setup package.
 
-## Carried over from Offer AI host install
+## PowerShell 7 offer as built
 
+The wrapper, `engine/wrapper.cmd`, does all of this before any PowerShell runs:
+
+- When `pwsh.exe` is not on the PATH, the wrapper looks in `%LOCALAPPDATA%\Microsoft\WindowsApps` and then in `PowerShell\7` under the Program Files folder for 64-bit programs and under the one for 32-bit programs. On 64-bit Windows, `%ProgramW6432%` and `%ProgramFiles(x86)%` name these two folders in every console. A 32-bit Windows sets neither name, so there the wrapper uses `%ProgramFiles%`. A console keeps the PATH that it started with, so the wrapper repeats this search right after an installation. If none of these folders holds `pwsh.exe` then, the wrapper asks the user to start the package again in a new window. The wrapper starts the `pwsh.exe` that it found by its full path. It does not change the PATH, because PowerShell 7 puts its own folder on the PATH of its process when it starts.
+- When PowerShell 7 is still missing and the wrapper finds WinGet, it asks, and only `yes` or `y` installs it. The question goes to the console itself, so a person sees it also when the output is redirected. The wrapper does not ask when its input is redirected, when `LOCALAPPDATA` is not set, or for an internal mode or a payload dump, also when `--host` or `--model` stands in front of it.
+- WinGet installs the package `Microsoft.PowerShell` from the source `winget`. [Microsoft's install page](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows) recommends WinGet for Windows clients. A policy or a user can give another source the name `winget`, and WinGet then uses that source instead of Microsoft's. So the wrapper first asks WinGet for the address behind that name, and it installs nothing unless the address is `https://cdn.winget.microsoft.com/cache`, which Microsoft uses. It asks again right before the installation, because every WinGet call looks the name up anew. A change in the moment between that answer and the installation would still go unnoticed, because WinGet selects a source only by its name. The wrapper does not check the package itself and relies on the checks that WinGet makes.
+- Before it installs anything, the wrapper asks WinGet whether PowerShell is already installed. It goes on only when WinGet answers that it found no package. Otherwise WinGet could upgrade an installation that the user made, and the record would claim that installation for the package. The installation also runs with `--no-upgrade`, in case another installer finishes between the check and the installation.
+- The record is `%LOCALAPPDATA%\Pluri-Bot\engine\installed-powershell.json`, which names the package and the source. Before the installation, each launch creates a folder of its own beside it, `installed-powershell.<number>.tmp`, prepares the record there, and installs nothing when that fails. Only after a successful installation does the wrapper move the prepared record to its place. If it cannot move it, the wrapper prints a warning and goes on, so a missing record does not prove that no package installed PowerShell 7. A `.tmp` folder that is left proves nothing about an installation. No engine code reads this file yet. It exists for the clean-up of the slice Install and sign in.
+- In every other case the wrapper says why it stopped, shows the address of the install page and ends with exit code 1. It waits for a key first when a person can answer, so that a double-clicked window stays open. An internal mode or a payload dump ends without waiting.
+
+When WinGet is missing, the wrapper does not download PowerShell 7 in another way. The user agreed to that limit on 2026-12-27.
+
+## Carried over from Offer AI host install
 These decisions were settled for the engine offer on 2026-11-01. They apply to this mission unless later design changes them.
 
 - Install route: the mission uses each host's official per-user install route, without elevation. Design settles the exact route for each host and its integrity check, a pinned hash or a signature check, from the vendor's current documentation. When the mission cannot verify the installer, it refuses to install and shows the install-and-sign-in message quoted above.
@@ -59,8 +71,8 @@ These decisions were settled for the engine offer on 2026-11-01. They apply to t
 
 ### PowerShell 7 offer
 
-- Which install route the wrapper uses, and how it verifies the download before PowerShell 7 exists. [Microsoft's install page](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows) describes a ZIP package, an MSIX package and WinGet, among other routes. A check on 2026-12-26 found that the page does not say how the packages are signed or hashed, or whether each route needs elevation.
-- How the wrapper finds `pwsh.exe` in the same run, because a running console keeps the PATH that it started with.
+- Whether the real installation works on a computer that has WinGet and no PowerShell 7. The suite tests the wrapper against a stub WinGet, so three points are untested: whether the installation needs administrator rights, whether `pwsh.exe` appears in the WindowsApps folder at once, and whether the launch then goes on in the same window. The test needs such a computer or a virtual machine.
+- Whether clean-up may treat an installation by any Pluri-Bot package as its own. The record says that a package installed PowerShell 7, but it does not say which package did. It also does not show that the PowerShell 7 that is there now is that installation, because the user may have removed it and installed PowerShell 7 again since.
 
 ### Install and sign in
 

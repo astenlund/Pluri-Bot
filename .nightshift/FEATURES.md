@@ -191,13 +191,12 @@ A new mission, in its own package, installs an AI host on a computer that has no
 
 **Slices:**
 
-- **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. Today the wrapper exits without a message.
+- ~~**PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing.~~ (Built in engine v5; see FEATURES_HISTORY.md.)
 - **Install and sign in.** The setup mission installs Claude Code or Codex CLI, completes the sign-in, also from another device, and offers clean-up when it runs again.
-  **Requires:** [Composable AI bootstrap builder: Scripted execution and export](features/composable-bootstrap-builder.md).
 - **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
   **Requires:** [AI host setup mission: Install and sign in](features/ai-host-setup-mission.md), [Multi-mission packages: Combined launch](features/multi-mission-packages.md).
 
-**Requires:** none.
+**Requires:** [Composable AI bootstrap builder: Scripted execution and export](features/composable-bootstrap-builder.md).
 
 ## Console display
 
