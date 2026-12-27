@@ -1,10 +1,12 @@
----
-status: exploring
----
-
 # AI host setup mission
 
-A new mission would install an AI host on a computer that has none (user idea, 2026-12-13). A user would run it before any other mission on a computer that has not used AI tools before, or together with another mission (user idea, 2026-12-13). Today the engine needs an AI host, Claude Code or Codex CLI, to run the agent of every mission. When default host selection finds neither command, the engine stops with the message "Install Claude Code or Codex CLI, sign in, then run the launcher again." This mission supersedes the feature [Offer AI host install](offer-ai-host-install.md), which planned an engine offer to install a host at that point (user direction, 2026-12-13). When choosing to move the design into this mission, the user noted that the old feature predated the [Multi-mission packages](multi-mission-packages.md) draft. The motivating case stays the same: a support mission on a computer that the user does not own or did not set up, such as a client's PC or a relative's laptop, where the launch should get from a double-click to a running agent without a separate setup trip.
+A new mission would install an AI host on a computer that has none (user idea, 2026-12-13). A user would run it before any other mission on a computer that has not used AI tools before, or together with another mission (user idea, 2026-12-13). Today the engine needs an AI host, Claude Code or Codex CLI, to run the agent of every mission. When default host selection finds neither command, the engine stops with the message "Install Claude Code or Codex CLI, sign in, then run the launcher again." This mission supersedes the feature [Offer AI host install](offer-ai-host-install.md), which planned an engine offer to install a host at that point (user direction, 2026-12-13). When choosing to move the design into this mission, the user noted that the old feature predated [Multi-mission packages](multi-mission-packages.md). The motivating case stays the same: a support mission on a computer that the user does not own or did not set up, such as a client's PC or a relative's laptop, where the launch should get from a double-click to a running agent without a separate setup trip.
+
+The feature has three slices:
+
+1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing.
+2. **Install and sign in.** The setup mission installs an AI host, signs the user in and offers clean-up. It waits for the scripted execution mode.
+3. **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
 
 ## Directions
 
@@ -14,6 +16,35 @@ A new mission would install an AI host on a computer that has none (user idea, 2
 - The mission would also handle sign-in, so that an AI-driven mission can run once the host is installed, either on its own or as part of a combined launch (user direction, 2026-12-13).
 - A setting in the package would decide how much the mission leaves on the target computer: nothing, the host signed out, or the host with its sign-in token (user direction, 2026-12-13). The person who packages the bot chooses the setting.
 
+## Decisions at graduation
+
+The user settled these decisions on 2026-12-26 and 2026-12-27.
+
+PowerShell 7:
+
+- The engine needs PowerShell 7, and Windows includes only Windows PowerShell 5.1. Today the wrapper exits without a message when it cannot find `pwsh.exe`. Instead, the wrapper says what is missing, asks the user, installs PowerShell 7 from Microsoft's official source and continues. When nobody can answer, it installs nothing and explains how to get PowerShell 7.
+- The package records that it installed PowerShell 7, so that clean-up can tell.
+
+Hosts and sign-in:
+
+- The mission supports Claude Code and Codex CLI. The person who packages the bot either sets a default, which the person at the computer can change, or limits the package to one host.
+- On a computer that already has a host that the mission did not install, the mission offers to sign in if the host is signed out. It later removes only a sign-in that it made itself. It never signs out an account that was already there.
+- The mission always shows the login link or code as text. It adds the QR code only when the console is large enough.
+- Before someone signs in remotely, the mission warns that their account and its credentials will be on this computer.
+- When sign-in fails, the mission offers to try again. If the user gives up, the host stays installed, the run counts as failed, and a later run resumes with the sign-in.
+- The mission does not write the engine's machine settings.
+
+Clean-up:
+
+- The setup run leaves the host in place and records what it installed. Running the setup package again offers clean-up, which applies the package setting. If nobody runs the package again, the host and its sign-in stay on the computer.
+- When the packager chooses no value for the setting, clean-up signs the host out and leaves it installed.
+- Clean-up removes PowerShell 7 only when the setting is "nothing" and the package installed it. Every other Pluri-Bot package on that computer then has to offer to install it again.
+
+Failures:
+
+- A setting in the package, which the person who packages the bot chooses, says whether an agent may take over after a failed step. If the setting allows it and a host is available, the engine shows the failure and asks the person at the computer. When nobody can answer, the run fails. A host that is signed out does not count as available.
+- A package that does not carry this mission still stops when it finds no host, but its message also mentions the setup package.
+
 ## Carried over from Offer AI host install
 
 These decisions were settled for the engine offer on 2026-11-01. They apply to this mission unless later design changes them.
@@ -22,26 +53,32 @@ These decisions were settled for the engine offer on 2026-11-01. They apply to t
 - Missing versus ambiguous: host detection distinguishes a computer with no candidate host from one with more than one matching `claude` or `codex` command on PATH. Only a computer with no candidate host gets an install. The ambiguous case gets its own error, which lists the conflicting paths.
 - Unattended launches: the mission installs nothing without an explicit yes from a person. When nobody can answer, such as with redirected input or a package in non-interactive mode, the mission stops with the install-and-sign-in message, because sign-in needs a person anyway.
 - Removal: the mission records what it installed on the computer. It never removes a host that it did not install.
-- Sign-in on another device: in a support case, the person at the computer may have no account of their own and may be told to use the account of whoever sent them the file. The mission therefore lets someone complete the login on another device. It shows the host's login link or device code as a QR code in the console, beside the plain link, so that the user can photograph it and send it to the account owner.
+- Sign-in on another device: in a support case, the person at the computer may have no account of their own and may be told to use the account of whoever sent them the file. The mission therefore lets someone complete the login on another device. When the console is large enough, it shows the host's login link or device code as a QR code beside the plain text, so that the user can photograph it and send it to the account owner.
 
 ## Open questions
 
-- Who decides whether the mission falls back to an agent where a host is available? One idea is to combine settings with user approval (user idea, 2026-12-13). Who would give that approval remains open.
-- The [builder's scripted execution mode](composable-bootstrap-builder.md#scripted-execution-and-export) leaves open whether a signed-out host counts as available for agent fallback. The setup mission can reach that case if it installs a host and sign-in then fails.
-- Today the wrapper exits without a message before it runs mission code if it cannot find `pwsh.exe`. Should the setup package require PowerShell 7, or should it also start on a computer without it?
-- Which hosts the mission installs, and how the user or the person who packages the bot chooses between them.
-- What the mission does on a computer that already has one host, whether that host is signed in or signed out, such as a host that an earlier run kept or that someone installed by other means. Under the carried-over rules, the mission installs a host only on a computer with no candidate host, and it never removes a host that it did not install. But those rules do not say whether the package setting may sign out such a host or remove its sign-in token.
-- Which login flows each host offers that someone can complete on another device, such as a device-code flow or an OAuth link whose callback does not need the local browser, and how the mission obtains the link or code. Check each host's current CLI before design.
-- How the mission renders the QR code in the console: whether the engine or the mission carries an encoder, which block characters the classic Windows Console Host displays, and what the user sees when the console is too small.
-- The risk of a login that someone completes remotely: the sender's account and its credentials end up on a computer that the sender does not control. What the mission warns about, and how that risk bears on the setting that decides what stays on the computer.
-- When the setting removes the host or the sign-in token, whether the mission removes them after its own run or after the next mission of a combined launch ends. If a standalone setup package applies the setting "nothing" at the end of its run, it removes the host before a separate mission can use it. How should a standalone run apply that setting?
-- What the mission does when the install succeeds but sign-in fails, for example because a device code expires. Should the mission remove the host that it installed, or should a later run find the installed host and resume sign-in?
-- Should the mission offer to uninstall the host it installed and remove the host's stored sign-in when the session ends? This offer remains an option beside the package setting that controls what the mission leaves on the computer (user direction, 2026-12-13).
-- How an installed host fits the engine's trust and auto-update model, and where the record of what the mission installed lives.
-- The [Multi-mission packages](multi-mission-packages.md) draft starts combined launches with research agents. How does the engine run setup and sign-in before it can start those agents on a computer without a host? How does the engine find the newly installed host and start the next mission in the same launch? If an installer adds the host's folder to the user's PATH setting, the running launcher keeps its original PATH. The engine may then miss the host when it looks up the command by name.
-- Whether the mission also writes the engine's machine settings for the new host, such as the host path, model and effort in `machine-config.json`.
-- How should a package that does not carry this mission respond when default host selection finds no host?
-- What should the engine do when it cannot resolve a host named by `--host`, `PLURI_BOT_AGENT_HOST`, the machine configuration or the package's seed? This question also applies to the setup mission. Today, if the machine configuration names a host that has been uninstalled, the engine refuses Execute before it starts a session.
-- What the mission tells the user when it refuses to install. The carried-over rules show the engine's install-and-sign-in message, which ends with "run the launcher again". When a standalone setup package shows that message, a user who follows it runs the setup package again instead of the mission that needed the host.
+### PowerShell 7 offer
 
-Captured 2026-12-13.
+- Which install route the wrapper uses, and how it verifies the download before PowerShell 7 exists. [Microsoft's install page](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows) describes a ZIP package, an MSIX package and WinGet, among other routes. A check on 2026-12-26 found that the page does not say how the packages are signed or hashed, or whether each route needs elevation.
+- How the wrapper finds `pwsh.exe` in the same run, because a running console keeps the PATH that it started with.
+
+### Install and sign in
+
+- Whether the mission can install Codex CLI under the carried-over rule that it refuses an installer that it cannot verify. A check of the official documentation on 2026-12-26 found no published checksum or signature. For [Claude Code](https://code.claude.com/docs/en/setup), the documentation describes a signed manifest with SHA-256 values and a signed Windows binary.
+- Which login flows someone can complete on another device, and how the mission obtains the link or code. On 2026-12-26, [the Codex documentation](https://learn.chatgpt.com/docs/auth) described a device-code login that is in beta and that must first be enabled in the ChatGPT account. The [Claude Code documentation](https://code.claude.com/docs/en/authentication) described a login URL that the user can copy and a prompt that accepts a pasted code, but it did not say that this works from another device. Test both before design.
+- Whether the engine or the mission carries the QR encoder, and which block characters the classic Windows Console Host displays.
+- Whether the engine may offer an agent on another host when the user gives up a failed sign-in and that other host is signed in. The decisions above say that such a run counts as failed and that a later run resumes the sign-in. They also say that an agent may take over after a failed step if the package allows it, and they do not say which rule applies here.
+- How the setup package offers clean-up when it runs again after a failed sign-in. The decisions above say that such a run resumes the sign-in and that running the package again offers clean-up, but they do not say how the two offers combine.
+- Whether a remote sign-in changes what the mission leaves on the computer, or how strongly it offers clean-up, because the account then belongs to someone who is not at the computer.
+- What the mission does when the package is limited to one host and the computer has only the other host. The carried-over rules install a host only on a computer that has none, and the decisions above do not say whether the mission then uses the host that is there, installs the other one or stops.
+- Where the record of what the mission installed lives, and how an installed host fits the engine's trust and auto-update model.
+- What the mission tells the user when it refuses to install. The carried-over rules show the engine's install-and-sign-in message, which ends with "run the launcher again". When a standalone setup package shows that message, a user who follows it runs the setup package again instead of the mission that needed the host.
+- What the engine does when it cannot resolve a host named by `--host`, `PLURI_BOT_AGENT_HOST`, the machine configuration or the package's seed. Today, if the machine configuration names a host that has been uninstalled, the engine refuses Execute before it starts a session. Clean-up can cause that state when the user configured the installed host.
+
+### Setup in a combined launch
+
+- The combined launch of [Multi-mission packages](multi-mission-packages.md) starts with research agents. How does the engine run setup and sign-in before it can start those agents on a computer without a host?
+- How does the engine find the newly installed host and start the next mission in the same launch? If an installer adds the host's folder to the user's PATH setting, the running launcher keeps its original PATH. The engine may then miss the host when it looks up the command by name.
+- Whether a combined launch also offers clean-up when it ends, since the other missions no longer need the host then. Unless the user decides otherwise, clean-up waits until the setup package runs again, as the decisions above say.
+
+Captured 2026-12-13. Graduated 2026-12-27 with the slices and decisions above.

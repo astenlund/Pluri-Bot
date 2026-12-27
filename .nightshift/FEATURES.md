@@ -110,14 +110,6 @@ A new mission would set up HDR output in games. It would live in its own reposit
 
 A new mission would help users set up NVIDIA Reflex 2 in games. It would live in its own repository and vendor this engine.
 
-### [Multi-mission packages](features/multi-mission-packages.md)
-
-One `.cmd` package would carry several missions. When the package absorbs another `.cmd` package, it would merge the incoming mission and tooling. It would offer an engine upgrade if the incoming package has a newer engine version. The package would track each mission's version, and each mission could upgrade on its own when the update check finds a newer version of that mission on GitHub. A combined launch would start with one research agent for each mission (user direction, 2026-12-12). Each researcher would start from its mission's current state in the target (user direction, 2026-12-12). The controlling agent would need the user's approval before reworking what a mission has already applied (user direction, 2026-12-12). A versioned backup such as Git would lessen the risk of that rework (user direction, 2026-12-12). The session's controlling agent would judge where the missions' paths conflict or combine well, then choose the way forward and the order of the missions (user direction, 2026-12-12). Whether the controlling agent pairs researchers to work out a plan together remains open (user idea, 2026-12-12).
-
-### [AI host setup mission](features/ai-host-setup-mission.md)
-
-A new mission, in its own package, would install an AI host on a computer that has none and sign the user in so that an AI-driven mission can run next. It supersedes Offer AI host install.
-
 ### [Render-Bot](features/render-bot.md)
 
 A new project, Render-Bot, would ship one multi-mission package for missions that change how a game produces a frame. It would accept missions from any vendor. The first package would include DLSS 5 and Reflex 2. HDR is also in scope. Each mission would keep its own repository and release line, and Render-Bot would build its package from their releases. Each mission that depends on specific hardware would check the machine and fail closed.
@@ -164,6 +156,19 @@ Evolve DLSS5-ADDER into a general menu-driven bootstrap that packages a shared e
 
 **Requires:** none.
 
+### [Multi-mission packages](features/multi-mission-packages.md)
+
+One `.cmd` package carries several missions. It absorbs other packages, keeps the arm state and tests of each mission separate and has a file name of its own. [Render-Bot](features/render-bot.md) builds on this feature.
+
+**Slices:**
+
+- **Several missions, one at a time.** Absorbing other packages, choosing one mission for each launch, and removing or exporting a mission. A package with several missions does not update itself in this slice.
+- **Updates for published bundles.** A published package with several missions updates itself from its own releases while its missions and engine are the ones that its publisher shipped, and otherwise only reports a newer release.
+- **Updates for each mission.** Each mission in a package upgrades on its own from its GitHub releases.
+- **Combined launch.** Several missions run in one session. Each mission gets a research agent, and the controlling agent chooses the way forward and the order of the missions.
+
+**Requires:** none.
+
 ## Execution modes
 
 ### [Non-interactive mode](features/non-interactive-mode.md)
@@ -177,6 +182,20 @@ A package-configured launch mode in which the agent completes the task without a
 ### [Mistral Vibe host](features/mistral-vibe-host.md)
 
 Support Mistral Vibe as a third AI host beside Claude Code and Codex CLI, in host detection, the interactive choice, `--host`, `--model`, `PLURI_BOT_AGENT_HOST` and the per-host model and effort settings. Delivery starts with a go or no-go check of whether Vibe's models are good enough for the game-session rules.
+
+**Requires:** none.
+
+### [AI host setup mission](features/ai-host-setup-mission.md)
+
+A new mission, in its own package, installs an AI host on a computer that has none and signs the user in, so that an AI-driven mission can run next. It runs without an agent. It supersedes Offer AI host install.
+
+**Slices:**
+
+- **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. Today the wrapper exits without a message.
+- **Install and sign in.** The setup mission installs Claude Code or Codex CLI, completes the sign-in, also from another device, and offers clean-up when it runs again.
+  **Requires:** [Composable AI bootstrap builder: Scripted execution and export](features/composable-bootstrap-builder.md).
+- **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
+  **Requires:** [AI host setup mission: Install and sign in](features/ai-host-setup-mission.md), [Multi-mission packages: Combined launch](features/multi-mission-packages.md).
 
 **Requires:** none.
 
