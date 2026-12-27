@@ -18,11 +18,12 @@ The feature has three slices:
 
 ## Decisions at graduation
 
-The user settled these decisions on 2026-12-26 and 2026-12-27.
+The user settled these decisions on 2026-12-26 and 2026-12-27, except where an entry names another date.
 
 PowerShell 7:
 
 - The engine needs PowerShell 7, and Windows includes only Windows PowerShell 5.1. Up to engine v4, the wrapper exited without a message when it could not find `pwsh.exe`. Instead, the wrapper says what is missing, asks the user, installs PowerShell 7 from Microsoft's official source and continues. When nobody can answer, it installs nothing and explains how to get PowerShell 7.
+- The oldest version that a package runs in is PowerShell 7.4. When the package finds an older version, it stops before it loads the payload, names the version it found and the minimum, and says how to update. It does not offer to update PowerShell. The user decided this on 2026-12-28.
 - The package records that it installed PowerShell 7, so that clean-up can tell.
 
 Hosts and sign-in:
@@ -47,14 +48,15 @@ Failures:
 
 ## PowerShell 7 offer as built
 
-The wrapper, `engine/wrapper.cmd`, does all of this before any PowerShell runs:
+The wrapper, `engine/wrapper.cmd`, does all of this before it loads the payload:
 
 - When `pwsh.exe` is not on the PATH, the wrapper looks in `%LOCALAPPDATA%\Microsoft\WindowsApps` and then in `PowerShell\7` under the Program Files folder for 64-bit programs and under the one for 32-bit programs. On 64-bit Windows, `%ProgramW6432%` and `%ProgramFiles(x86)%` name these two folders in every console. A 32-bit Windows sets neither name, so there the wrapper uses `%ProgramFiles%`. A console keeps the PATH that it started with, so the wrapper repeats this search right after an installation. If none of these folders holds `pwsh.exe` then, the wrapper asks the user to start the package again in a new window. The wrapper starts the `pwsh.exe` that it found by its full path. It does not change the PATH, because PowerShell 7 puts its own folder on the PATH of its process when it starts.
+- The wrapper asks the `pwsh.exe` that it found for its version before it loads the payload. If the version is older than 7.4, the wrapper names the version and the path, asks the user to update PowerShell and stops. It does not offer to update PowerShell itself. Version 7.4 runs on .NET 8. The versions before 7.3 pass quotation marks to other programs in another way, so an argument for Git or an AI host could arrive changed.
 - When PowerShell 7 is still missing and the wrapper finds WinGet, it asks, and only `yes` or `y` installs it. The question goes to the console itself, so a person sees it also when the output is redirected. The wrapper does not ask when its input is redirected, when `LOCALAPPDATA` is not set, or for an internal mode or a payload dump, also when `--host` or `--model` stands in front of it.
 - WinGet installs the package `Microsoft.PowerShell` from the source `winget`. [Microsoft's install page](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows) recommends WinGet for Windows clients. A policy or a user can give another source the name `winget`, and WinGet then uses that source instead of Microsoft's. So the wrapper first asks WinGet for the address behind that name, and it installs nothing unless the address is `https://cdn.winget.microsoft.com/cache`, which Microsoft uses. It asks again right before the installation, because every WinGet call looks the name up anew. A change in the moment between that answer and the installation would still go unnoticed, because WinGet selects a source only by its name. The wrapper does not check the package itself and relies on the checks that WinGet makes.
 - Before it installs anything, the wrapper asks WinGet whether PowerShell is already installed. It goes on only when WinGet answers that it found no package. Otherwise WinGet could upgrade an installation that the user made, and the record would claim that installation for the package. The installation also runs with `--no-upgrade`, in case another installer finishes between the check and the installation.
 - The record is `%LOCALAPPDATA%\Pluri-Bot\engine\installed-powershell.json`, which names the package and the source. Before the installation, each launch creates a folder of its own beside it, `installed-powershell.<number>.tmp`, prepares the record there, and installs nothing when that fails. Only after a successful installation does the wrapper move the prepared record to its place. If it cannot move it, the wrapper prints a warning and goes on, so a missing record does not prove that no package installed PowerShell 7. A `.tmp` folder that is left proves nothing about an installation. No engine code reads this file yet. It exists for the clean-up of the slice Install and sign in.
-- In every other case the wrapper says why it stopped, shows the address of the install page and ends with exit code 1. It waits for a key first when a person can answer, so that a double-clicked window stays open. An internal mode or a payload dump ends without waiting.
+- When the wrapper cannot find or install PowerShell 7, when it finds an older version, or when the `pwsh.exe` that it found does not start, it says why it stopped, shows the address of the install page and ends with exit code 1. It waits for a key first when a person can answer, so that a double-clicked window stays open. An internal mode or a payload dump ends without waiting.
 
 When WinGet is missing, the wrapper does not download PowerShell 7 in another way. The user agreed to that limit on 2026-12-27.
 
