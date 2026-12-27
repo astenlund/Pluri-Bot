@@ -1715,7 +1715,7 @@ public static class PluriBotFileNative
 '@
 }
 
-$script:PluriBotEngineVersion = 4
+$script:PluriBotEngineVersion = 5
 # The version declarations and the build mark. Both declarations name the engine version; the optional mark line, directly after the
 # batch declaration, sets the dev or local mark and lies outside the hashed engine text. A file with the legacy batch declaration is a
 # legacy package, which this engine refuses.
@@ -8561,6 +8561,10 @@ $script:PluriBotReleaseNotesByVersion = [ordered]@{
     4 = @(
         'A launch now passes a folder whose path holds an ampersand or a caret, such as C:\R&D\Game, unchanged to an AI host that is a .cmd file. Before, only a path that also held a space arrived unchanged. In any other path, an ampersand cut the command there, so the AI host got no prompt and Windows tried to run the rest of the path as a command. A caret in such a path was dropped, so the AI host got the wrong folder.'
         'An update now leaves a copy as it was when the copy''s STATE section has a form that this engine does not know, which a newer engine may have written. Before, the update replaced that section.'
+    )
+    5 = @(
+        'A package started on a computer without PowerShell 7 now offers to install it from Microsoft through WinGet. The launch goes on after the installation if the package finds the new PowerShell 7. Otherwise the package asks you to start it again in a new window. It installs nothing unless you answer yes. When it cannot install PowerShell 7, or you answer no, it says why and shows Microsoft''s install page. Before, the window closed without a message.'
+        'A package now also finds PowerShell 7 in the folders where WinGet and the older installer put it when the PATH does not name them.'
     )
 }
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
