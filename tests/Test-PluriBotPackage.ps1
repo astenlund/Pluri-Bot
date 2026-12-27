@@ -99,7 +99,7 @@ Invoke-PluriBotCase 'package engine form written by a package assembles each kin
         $forms[$source] = Join-Path $root "engine-from-$source.cmd"
         $result = & $run $package @('--internal-write-engine', $forms[$source])
         Assert-PluriBotEqual $result.ExitCode 0 "The $source package did not write its engine form: $($result.StandardError)"
-        Assert-PluriBotEqual ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($forms[$source])))) $script:CandidateIdentity.EngineSha256 "The engine form the $source package wrote does not hash to its engine hash."
+        Assert-PluriBotEqual ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($forms[$source]))).ToLowerInvariant()) $script:CandidateIdentity.EngineSha256 "The engine form the $source package wrote does not hash to its engine hash."
     }
     foreach ($kind in @('release', 'dev', 'local')) {
         $output = Join-Path $root "$kind.cmd"
@@ -238,7 +238,7 @@ Invoke-PluriBotCase 'package mission hash follows its fixed serialization' {
         $stream.Write([byte[]](0, 0, 0, 0, 0, 0, 0, $entry[1].Length), 0, 8)
         $stream.Write($entry[1], 0, $entry[1].Length)
     }
-    Assert-PluriBotEqual (Get-PluriBotMissionHash $files) ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($stream.ToArray()))) 'The mission hash serialization changed.'
+    Assert-PluriBotEqual (Get-PluriBotMissionHash $files) ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray())).ToLowerInvariant()) 'The mission hash serialization changed.'
 }
 
 Invoke-PluriBotCase 'package state schema round trips and an empty body reads as never written' {

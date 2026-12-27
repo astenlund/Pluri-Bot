@@ -777,7 +777,7 @@ function Write-PluriBotStageFixture {
     param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][byte[]]$Bytes, [switch]$Untrusted, [int]$LegacyVersion = 0)
 
     # A legacy file does not parse, so its version comes from the caller and its hash from its bytes.
-    $identity = if ($LegacyVersion -gt 0) { [pscustomobject]@{ Version = $LegacyVersion; Sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes)) } } else { Get-PluriBotBootstrapIdentity -Bytes $Bytes }
+    $identity = if ($LegacyVersion -gt 0) { [pscustomobject]@{ Version = $LegacyVersion; Sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant() } } else { Get-PluriBotBootstrapIdentity -Bytes $Bytes }
     $updates = Join-Path $MachineDirectory 'updates'
     New-Item -ItemType Directory -Force $updates | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $updates 'DLSS5-Bot.staged.cmd'), $Bytes)
@@ -848,7 +848,7 @@ function Write-PluriBotRecordedRelease {
         $identity = Get-PluriBotBootstrapIdentity -Bytes $Package
         $Tag = 'v' + [string]$identity.Version + '-' + [string]$identity.MissionVersion
     }
-    $hash = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Package))
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Package)).ToLowerInvariant()
     $sum = [Text.Encoding]::ASCII.GetBytes($(if ($Checksum.Length -gt 0) { $Checksum } else { $hash + '  DLSS5-Bot.cmd' + "`n" }))
     [IO.File]::WriteAllBytes((Join-Path $Folder 'package.bin'), $Package)
     [IO.File]::WriteAllBytes((Join-Path $Folder 'sum.bin'), $sum)

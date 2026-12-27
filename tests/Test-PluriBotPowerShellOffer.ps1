@@ -42,6 +42,7 @@ function New-PluriBotOfferFixture {
         PATH = $tools + ';' + [Environment]::GetFolderPath('System')
         LOCALAPPDATA = $fixture.LocalAppData
         PLURI_BOT_TEST_PWSH = (Get-Process -Id $PID).Path
+        PLURI_BOT_TEST_PWSH_VERSION = $null
         PLURI_BOT_TEST_WINGET_LOG = $fixture.WingetLog
         PLURI_BOT_TEST_WINGET_SOURCE = $Source
         PLURI_BOT_TEST_WINGET_SOURCE_LATER = $null
@@ -99,6 +100,15 @@ function Invoke-PluriBotOfferConsole {
     if ($result.Error.Length -gt 0) { throw "The console launch failed: $($result.Error) $output $errors" }
 
     return [pscustomobject]@{ ExitCode = $result.ExitCode; Waited = @($result.Waited); Screen = $result.Screen; StandardOutput = $output; StandardError = $errors }
+}
+
+function Add-PluriBotOfferPowerShell {
+    param([Parameter(Mandatory)]$Fixture, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Folder)
+
+    # A PowerShell 7 that says it has this version.
+    $Fixture.Environment['PLURI_BOT_TEST_PWSH_VERSION'] = $Version
+    $null = New-Item -ItemType Directory -Force $Folder
+    Copy-Item -LiteralPath (Get-PluriBotOfferStub) -Destination (Join-Path $Folder 'pwsh.exe')
 }
 
 function Get-PluriBotOfferCalls {
@@ -162,6 +172,49 @@ Invoke-PluriBotCase 'powershell offer a found PowerShell 7 runs from a folder wi
         $null = New-Item -ItemType Directory -Force $folder
         Copy-Item -LiteralPath (Get-PluriBotOfferStub) -Destination (Join-Path $folder 'pwsh.exe')
         Assert-PluriBotProcessRefused (Invoke-PluriBotOfferRedirected $fixture) 8 "The launch did not run the PowerShell 7 that it found: $name" 'Execute refused: The package is disarmed.'
+    }
+}
+
+Invoke-PluriBotCase 'powershell offer a PowerShell older than 7.4 stops the launch with its version and how to update' {
+    foreach ($version in @('6.2.7', '7.0.13', '7.3.12', '7.4.0-preview.1')) {
+        $fixture = New-PluriBotOfferFixture -Name "offer-old-$version"
+        $folder = Join-Path $fixture.Root 'tools'
+        Add-PluriBotOfferPowerShell $fixture $version $folder
+        $process = Invoke-PluriBotOfferRedirected $fixture
+        Assert-PluriBotOfferEnded $fixture $process "This package needs PowerShell 7.4 or later, but it found PowerShell $version here:"
+        Assert-PluriBotTrue ($process.StandardError.Contains((Join-Path $folder 'pwsh.exe')) -and $process.StandardError.Contains('Update PowerShell, and then start this package again in a new window.')) "The launch did not say which PowerShell to update: $($process.StandardError)"
+        Assert-PluriBotTrue (-not (Test-Path -LiteralPath $fixture.ArgumentsFile)) 'The payload ran in the older PowerShell.'
+    }
+}
+
+Invoke-PluriBotCase 'powershell offer PowerShell 7.4 and every later version run the package' {
+    foreach ($version in @('7.4.0', '7.10.1', '8.0.0', '7.5.0-preview.1')) {
+        $fixture = New-PluriBotOfferFixture -Name "offer-new-$version"
+        Add-PluriBotOfferPowerShell $fixture $version (Join-Path $fixture.Root 'tools')
+        Assert-PluriBotProcessRefused (Invoke-PluriBotOfferRedirected $fixture) 8 "The launch did not run in PowerShell $version." 'Execute refused: The package is disarmed.'
+    }
+}
+
+Invoke-PluriBotCase 'powershell offer a found PowerShell that does not start ends the launch with its path' {
+    $fixture = New-PluriBotOfferFixture -Name 'offer-blocked'
+    $folder = Join-Path $fixture.Root 'tools'
+    Add-PluriBotOfferPowerShell $fixture 'none' $folder
+    $process = Invoke-PluriBotOfferRedirected $fixture
+    Assert-PluriBotOfferEnded $fixture $process 'This package found PowerShell 7 here, but could not start it:'
+    Assert-PluriBotTrue $process.StandardError.Contains((Join-Path $folder 'pwsh.exe')) "The launch did not name the program: $($process.StandardError)"
+}
+
+Invoke-PluriBotCase 'powershell offer an older PowerShell keeps the window open except for an internal mode' {
+    foreach ($argument in @('check the settings', '--internal-notes-validate')) {
+        $fixture = New-PluriBotOfferFixture -Name ('offer-old-window-' + $argument.Length)
+        # The found path holds characters that cmd would act on if the wrapper printed it unprotected.
+        $fixture.NativeProgramFiles = Join-Path $fixture.Root 'program & files^!'
+        $folder = Join-Path $fixture.NativeProgramFiles 'PowerShell\7'
+        Add-PluriBotOfferPowerShell $fixture '7.2.24' $folder
+        $process = Invoke-PluriBotOfferConsole -Fixture $fixture -Argument $argument -Answers @(, @{ After = $script:OfferPage; Keys = ' ' })
+        Assert-PluriBotOfferEnded $fixture $process 'This package needs PowerShell 7.4 or later, but it found PowerShell 7.2.24 here:'
+        Assert-PluriBotTrue $process.StandardError.Contains((Join-Path $folder 'pwsh.exe')) "The launch did not show the path unchanged: $($process.StandardError)"
+        Assert-PluriBotEqual ([bool]$process.Waited[0]) ($argument -ceq 'check the settings') "The wait for a key differs: $argument"
     }
 }
 

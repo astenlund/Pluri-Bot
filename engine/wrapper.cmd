@@ -15,16 +15,35 @@ shift
 goto pluri_bot_collect_arguments
 :pluri_bot_arguments_ready
 rem PLURI_BOT_ENGINE_VERSION=5
-rem The next block holds no label and nothing jumps over it, because cmd can miss a label far ahead in a copy with bare LF line endings.
-rem Its last line is indented, because every engine takes the first line that holds only a closing parenthesis as the end of the batch block.
+rem The next blocks hold no label and nothing jumps over them, because cmd can miss a label far ahead in a copy with bare LF line endings.
+rem Their last lines are indented, because every engine takes the first line that holds only a closing parenthesis as the end of the batch block.
 set "PLURI_BOT_REASON="
+set "PLURI_BOT_CAN_ASK="
 rem These searches cover only the folders on PATH, never the current folder, so a file beside the package cannot pose as either program.
 rem They stay outside delayed expansion, which would drop an exclamation mark from a path in a loop variable.
 for %%P in (pwsh.exe) do set "PLURI_BOT_PWSH=%%~$PATH:P"
+rem An internal mode and a payload dump never ask or pause. The mode is the first argument after any --host and --model with their values, as in
+rem the payload.
+setlocal EnableDelayedExpansion
+set "PLURI_BOT_MODE="
+set "PLURI_BOT_VALUE="
+for /l %%I in (1,1,!PLURI_BOT_INPUT_COUNT!) do if not defined PLURI_BOT_MODE (
+    set "PLURI_BOT_TOKEN=!PLURI_BOT_INPUT_%%I!"
+    set "PLURI_BOT_KIND=mode"
+    if defined PLURI_BOT_VALUE if not "!PLURI_BOT_TOKEN:~0,1!"=="-" set "PLURI_BOT_KIND=value"
+    if "!PLURI_BOT_TOKEN!"=="--host" set "PLURI_BOT_KIND=option"
+    if "!PLURI_BOT_TOKEN!"=="--model" set "PLURI_BOT_KIND=option"
+    set "PLURI_BOT_VALUE="
+    if "!PLURI_BOT_KIND!"=="option" set "PLURI_BOT_VALUE=1"
+    if "!PLURI_BOT_KIND!"=="mode" set "PLURI_BOT_MODE=!PLURI_BOT_TOKEN!."
+    )
+set "PLURI_BOT_SILENT="
+if "!PLURI_BOT_MODE:~0,11!"=="--internal-" set "PLURI_BOT_SILENT=1"
+if "!PLURI_BOT_MODE!"=="--dump-payload." set "PLURI_BOT_SILENT=1"
+for %%S in ("!PLURI_BOT_SILENT!") do endlocal & set "PLURI_BOT_SILENT=%%~S"
 if not defined PLURI_BOT_PWSH (
     for %%W in (winget.exe) do set "PLURI_BOT_WINGET=%%~$PATH:W"
     setlocal EnableDelayedExpansion
-    set "PLURI_BOT_CAN_ASK="
     set "PLURI_BOT_POWERSHELL_DIR="
     set "PLURI_BOT_PENDING="
     rem Which folder ProgramFiles names on a 64-bit Windows depends on the console, so use the names of the 64-bit and the 32-bit folder that
@@ -41,24 +60,8 @@ if not defined PLURI_BOT_PWSH (
     ) else if exist "!PLURI_BOT_X86_PROGRAMS!\PowerShell\7\pwsh.exe" set "PLURI_BOT_POWERSHELL_DIR=!PLURI_BOT_X86_PROGRAMS!\PowerShell\7"
     if not defined PLURI_BOT_POWERSHELL_DIR (
         if not defined PLURI_BOT_WINGET if exist "!LOCALAPPDATA!\Microsoft\WindowsApps\winget.exe" set "PLURI_BOT_WINGET=!LOCALAPPDATA!\Microsoft\WindowsApps\winget.exe"
-        rem timeout refuses redirected input, so it tells whether a person can answer. Internal modes and a payload dump never ask or pause.
-        "!SystemRoot!\System32\timeout.exe" /t 0 /nobreak >nul 2>nul
-        if not errorlevel 1 set "PLURI_BOT_CAN_ASK=1"
-        rem The mode is the first argument after any --host and --model with their values, as in the payload.
-        set "PLURI_BOT_MODE="
-        set "PLURI_BOT_VALUE="
-        for /l %%I in (1,1,!PLURI_BOT_INPUT_COUNT!) do if not defined PLURI_BOT_MODE (
-            set "PLURI_BOT_TOKEN=!PLURI_BOT_INPUT_%%I!"
-            set "PLURI_BOT_KIND=mode"
-            if defined PLURI_BOT_VALUE if not "!PLURI_BOT_TOKEN:~0,1!"=="-" set "PLURI_BOT_KIND=value"
-            if "!PLURI_BOT_TOKEN!"=="--host" set "PLURI_BOT_KIND=option"
-            if "!PLURI_BOT_TOKEN!"=="--model" set "PLURI_BOT_KIND=option"
-            set "PLURI_BOT_VALUE="
-            if "!PLURI_BOT_KIND!"=="option" set "PLURI_BOT_VALUE=1"
-            if "!PLURI_BOT_KIND!"=="mode" set "PLURI_BOT_MODE=!PLURI_BOT_TOKEN!."
-        )
-        if "!PLURI_BOT_MODE:~0,11!"=="--internal-" set "PLURI_BOT_CAN_ASK="
-        if "!PLURI_BOT_MODE!"=="--dump-payload." set "PLURI_BOT_CAN_ASK="
+        rem timeout refuses redirected input, so it tells whether a person can answer.
+        if not defined PLURI_BOT_SILENT "!SystemRoot!\System32\timeout.exe" /t 0 /nobreak >nul 2>nul && set "PLURI_BOT_CAN_ASK=1"
         >&2 echo This package runs in PowerShell 7, which was not found on this computer. Windows includes only an older version.
         if not defined LOCALAPPDATA (
             set "PLURI_BOT_REASON=LOCALAPPDATA is not set here, so an installation could not be recorded. Nothing was installed."
@@ -123,24 +126,42 @@ if not defined PLURI_BOT_PWSH (
             del "!PLURI_BOT_PENDING!\record.json" 2>nul
             rmdir "!PLURI_BOT_PENDING!" 2>nul
         )
-        if defined PLURI_BOT_REASON (
-            >&2 echo !PLURI_BOT_REASON!
-            >&2 echo Microsoft describes how to install PowerShell 7 here:
-            >&2 echo   https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows
-            if defined PLURI_BOT_CAN_ASK >con pause
-        )
     )
     rem The loop carries the path that was found out of this setlocal unchanged, whatever characters it holds. PATH stays as it is, because
     rem PowerShell 7 puts its own folder on the PATH of its process when it starts.
     if not defined PLURI_BOT_REASON for /f "eol=| delims=" %%P in ("!PLURI_BOT_POWERSHELL_DIR!") do endlocal & set "PLURI_BOT_PWSH=%%P\pwsh.exe"
     )
+set "PLURI_BOT_NONCE="
+set "PLURI_BOT_OLD="
+rem The outer quotes keep cmd from taking the quotes off the path. The doubled percent signs let that
+rem cmd put the path in, so that it is not parsed for further variables or carets. PowerShell compares its own version, because only it
+rem orders a preview before its release.
+if not defined PLURI_BOT_REASON for /f "tokens=1-3" %%I in ('^""%%PLURI_BOT_PWSH%%" -NoProfile -Command "[Guid]::NewGuid().ToString('N') + ' ' + $PSVersionTable.PSVersion + ' ' + ($PSVersionTable.PSVersion -lt '7.4.0')"^"') do (
+    set "PLURI_BOT_NONCE=%%I"
+    if "%%K"=="True" set "PLURI_BOT_OLD=%%J"
+    )
+if defined PLURI_BOT_OLD (
+    setlocal EnableDelayedExpansion
+    >&2 echo This package needs PowerShell 7.4 or later, but it found PowerShell !PLURI_BOT_OLD! here:
+    >&2 echo   !PLURI_BOT_PWSH!
+    set "PLURI_BOT_REASON=Update PowerShell, and then start this package again in a new window."
+    )
+if not defined PLURI_BOT_REASON if not defined PLURI_BOT_NONCE (
+    setlocal EnableDelayedExpansion
+    >&2 echo This package found PowerShell 7 here, but could not start it:
+    >&2 echo   !PLURI_BOT_PWSH!
+    set "PLURI_BOT_REASON=Repair or update PowerShell, and then start this package again in a new window."
+    )
+if defined PLURI_BOT_REASON (
+    setlocal EnableDelayedExpansion
+    if not defined PLURI_BOT_SILENT "!SystemRoot!\System32\timeout.exe" /t 0 /nobreak >nul 2>nul && set "PLURI_BOT_CAN_ASK=1"
+    >&2 echo !PLURI_BOT_REASON!
+    >&2 echo Microsoft describes how to install and update PowerShell 7 here:
+    >&2 echo   https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows
+    if defined PLURI_BOT_CAN_ASK >con pause
+    )
 rem cmd can lose the code of an exit inside nested blocks, so the refusal ends here.
 if defined PLURI_BOT_REASON exit /b 1
-set "PLURI_BOT_NONCE="
-rem The outer quotes keep cmd from taking the quotes off the path. The doubled percent signs let that
-rem cmd put the path in, so that it is not parsed for further variables or carets.
-for /f %%I in ('^""%%PLURI_BOT_PWSH%%" -NoProfile -Command "[Guid]::NewGuid().ToString('N')"^"') do set "PLURI_BOT_NONCE=%%I"
-if not defined PLURI_BOT_NONCE exit /b 1
 set "PLURI_BOT_TMP_PS1=%TEMP%\pluri-bot-updater-%PLURI_BOT_NONCE%.ps1"
 set "PLURI_BOT_RECEIPT=%PLURI_BOT_TMP_PS1%.exit"
 "%PLURI_BOT_PWSH%" -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABFAHIAcgBvAHIAQQBjAHQAaQBvAG4AUAByAGUAZgBlAHIAZQBuAGMAZQAgAD0AIAAnAFMAdABvAHAAJwANAAoAdAByAHkAIAB7AA0ACgAgACAAIAAgAGkAZgAgACgAVABlAHMAdAAtAFAAYQB0AGgAIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACQAZQBuAHYAOgBQAEwAVQBSAEkAXwBCAE8AVABfAFIARQBDAEUASQBQAFQAKQAgAHsAIAB0AGgAcgBvAHcAIAAnAEMAbwBtAHAAbABlAHQAaQBvAG4AIAByAGUAYwBlAGkAcAB0ACAAcABhAHQAaAAgAGEAbAByAGUAYQBkAHkAIABlAHgAaQBzAHQAcwAuACcAIAB9AA0ACgAgACAAIAAgACQAYgB5AHQAZQBzACAAPQAgAFsASQBPAC4ARgBpAGwAZQBdADoAOgBSAGUAYQBkAEEAbABsAEIAeQB0AGUAcwAoACQAZQBuAHYAOgBQAEwAVQBSAEkAXwBCAE8AVABfAFMARQBMAEYAKQANAAoAIAAgACAAIAAkAHQAZQB4AHQAIAA9ACAAWwBUAGUAeAB0AC4AVQBUAEYAOABFAG4AYwBvAGQAaQBuAGcAXQA6ADoAbgBlAHcAKAAkAGYAYQBsAHMAZQAsACAAJAB0AHIAdQBlACkALgBHAGUAdABTAHQAcgBpAG4AZwAoACQAYgB5AHQAZQBzACkADQAKACAAIAAgACAAJABiAGUAZwBpAG4AIAA9ACAAJwAjACMAIwAgAD0APQA9ACAAUABPAFcARQBSAFMASABFAEwATABfAFAAQQBZAEwATwBBAEQAXwAnACAAKwAgACcAQgBFAEcASQBOACAAPQA9AD0AJwANAAoAIAAgACAAIAAkAGUAbgBkACAAPQAgACcAIwAjACMAIAA9AD0APQAgAFAATwBXAEUAUgBTAEgARQBMAEwAXwBQAEEAWQBMAE8AQQBEAF8AJwAgACsAIAAnAEUATgBEACAAPQA9AD0AJwANAAoAIAAgACAAIAAkAHMAdABhAHIAdAAgAD0AIAAkAHQAZQB4AHQALgBJAG4AZABlAHgATwBmACgAJABiAGUAZwBpAG4ALAAgAFsAUwB0AHIAaQBuAGcAQwBvAG0AcABhAHIAaQBzAG8AbgBdADoAOgBPAHIAZABpAG4AYQBsACkADQAKACAAIAAgACAAJABzAHQAbwBwACAAPQAgACQAdABlAHgAdAAuAEwAYQBzAHQASQBuAGQAZQB4AE8AZgAoACQAZQBuAGQALAAgAFsAUwB0AHIAaQBuAGcAQwBvAG0AcABhAHIAaQBzAG8AbgBdADoAOgBPAHIAZABpAG4AYQBsACkADQAKACAAIAAgACAAaQBmACAAKAAkAHMAdABhAHIAdAAgAC0AbAB0ACAAMAAgAC0AbwByACAAJABzAHQAbwBwACAALQBsAGUAIAAkAHMAdABhAHIAdAApACAAewAgAHQAaAByAG8AdwAgACcARQBtAGIAZQBkAGQAZQBkACAAcABhAHkAbABvAGEAZAAgAG0AYQByAGsAZQByAHMAIABhAHIAZQAgAGkAbgB2AGEAbABpAGQALgAnACAAfQANAAoAIAAgACAAIAAkAHAAYQB5AGwAbwBhAGQAIAA9ACAAJAB0AGUAeAB0AC4AUwB1AGIAcwB0AHIAaQBuAGcAKAAkAHMAdABhAHIAdAAgACsAIAAkAGIAZQBnAGkAbgAuAEwAZQBuAGcAdABoACwAIAAkAHMAdABvAHAAIAAtACAAJABzAHQAYQByAHQAIAAtACAAJABiAGUAZwBpAG4ALgBMAGUAbgBnAHQAaAApAC4AVAByAGkAbQAoAFsAYwBoAGEAcgBdADEAMwAsACAAWwBjAGgAYQByAF0AMQAwACkADQAKACAAIAAgACAAJABzAHQAcgBlAGEAbQAgAD0AIABbAEkATwAuAEYAaQBsAGUAUwB0AHIAZQBhAG0AXQA6ADoAbgBlAHcAKAAkAGUAbgB2ADoAUABMAFUAUgBJAF8AQgBPAFQAXwBUAE0AUABfAFAAUwAxACwAIABbAEkATwAuAEYAaQBsAGUATQBvAGQAZQBdADoAOgBDAHIAZQBhAHQAZQBOAGUAdwAsACAAWwBJAE8ALgBGAGkAbABlAEEAYwBjAGUAcwBzAF0AOgA6AFcAcgBpAHQAZQAsACAAWwBJAE8ALgBGAGkAbABlAFMAaABhAHIAZQBdADoAOgBOAG8AbgBlACkADQAKACAAIAAgACAAdAByAHkAIAB7ACAAJABkAGEAdABhACAAPQAgAFsAVABlAHgAdAAuAFUAVABGADgARQBuAGMAbwBkAGkAbgBnAF0AOgA6AG4AZQB3ACgAJABmAGEAbABzAGUALAAgACQAdAByAHUAZQApAC4ARwBlAHQAQgB5AHQAZQBzACgAJABwAGEAeQBsAG8AYQBkACAAKwAgAFsAYwBoAGEAcgBdADEAMwAgACsAIABbAGMAaABhAHIAXQAxADAAKQA7ACAAJABzAHQAcgBlAGEAbQAuAFcAcgBpAHQAZQAoACQAZABhAHQAYQApADsAIAAkAHMAdAByAGUAYQBtAC4ARgBsAHUAcwBoACgAJAB0AHIAdQBlACkAIAB9ACAAZgBpAG4AYQBsAGwAeQAgAHsAIAAkAHMAdAByAGUAYQBtAC4ARABpAHMAcABvAHMAZQAoACkAIAB9AA0ACgAgACAAIAAgAGUAeABpAHQAIAAwAA0ACgB9AA0ACgBjAGEAdABjAGgAIAB7ACAAWwBDAG8AbgBzAG8AbABlAF0AOgA6AEUAcgByAG8AcgAuAFcAcgBpAHQAZQBMAGkAbgBlACgAJABfAC4ARQB4AGMAZQBwAHQAaQBvAG4ALgBNAGUAcwBzAGEAZwBlACkAOwAgAGUAeABpAHQAIAAxACAAfQA=

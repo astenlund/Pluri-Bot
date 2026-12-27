@@ -568,7 +568,7 @@ Invoke-PluriBotCase 'releases live check reports the latest release current only
     [IO.File]::WriteAllBytes((Join-Path $game 'DLSS5-Bot.cmd'), $script:ReleaseBytes)
     $environment = @{ LOCALAPPDATA = $localAppData; PLURI_BOT_TEST_RECORDED_RESPONSES = $responses }
     $run = { param($Path, [string[]]$Arguments) Invoke-PluriBotPackageProcess -Package $Path -Arguments $Arguments -WorkingDirectory $folder -Environment $environment }
-    $listing = { @(Get-ChildItem -LiteralPath $store -Recurse -Force -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($store.Length) + ' ' + [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($_.FullName))) }) -join "`n" }
+    $listing = { @(Get-ChildItem -LiteralPath $store -Recurse -Force -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($store.Length) + ' ' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($_.FullName))).ToLowerInvariant() }) -join "`n" }
     $before = & $listing
     $other = New-PluriBotProjectVariantBytes @{ mission_version = ($script:ReleaseIdentity.MissionVersion + 1) }
     $rows = @(
@@ -586,7 +586,7 @@ Invoke-PluriBotCase 'releases live check reports the latest release current only
         $report = $line[0] | ConvertFrom-Json
         Assert-PluriBotTrue ($report.outcome -ceq $row[2] -and $report.tag -ceq $row[3] -and $report.copy_sha256 -ceq $script:ReleaseIdentity.Sha256) "The live check did not report the $($row[2]) release: $($line[0])"
         if ($row[2] -ceq 'refused') { Assert-PluriBotTrue ($report.category -ceq 'parse' -and $report.reason.Contains('is a draft')) "The live check did not give the refusal's reason: $($line[0])" }
-        else { Assert-PluriBotEqual $report.release_sha256 ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([byte[]]$arguments.Package))) "The live check did not name the release's SHA-256: $($line[0])" }
+        else { Assert-PluriBotEqual $report.release_sha256 ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$arguments.Package)).ToLowerInvariant()) "The live check did not name the release's SHA-256: $($line[0])" }
     }
     foreach ($refused in @(@{ Path = (Join-Path $game 'DLSS5-Bot.cmd'); Arguments = @('--internal-live-check') }, @{ Path = $canonical; Arguments = @('--internal-live-check', 'extra') })) {
         $result = & $run $refused.Path $refused.Arguments

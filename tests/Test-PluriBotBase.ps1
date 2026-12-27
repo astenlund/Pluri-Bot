@@ -20,7 +20,7 @@ if ($EnginePath.Length -eq 0) { $EnginePath = Join-Path (Split-Path -Parent $Upd
 $EnginePath = [IO.Path]::GetFullPath($EnginePath)
 $MissionPath = [IO.Path]::GetFullPath($MissionPath)
 # Read before the harness creates its scratch folder, so a missing engine file leaves nothing behind.
-$script:EngineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($EnginePath)))
+$script:EngineSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($EnginePath))).ToLowerInvariant()
 . (Join-Path $PSScriptRoot 'PluriBotHarness.ps1') -UpdaterPath $UpdaterPath -Part $Part
 
 function Approve-PluriBotFixtureEngine {
@@ -82,7 +82,7 @@ function New-PluriBotReleaseToolsFixture {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Stub-PluriBotGh.ps1') -Destination (Join-Path $stub 'gh.ps1')
     foreach ($file in @('engine.cmd', 'Pluri-Bot.cmd')) {
         $bytes = [Text.Encoding]::ASCII.GetBytes("fixture $file`r`n")
-        $hash = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
         [IO.File]::WriteAllBytes((Join-Path $build $file), $bytes)
         [IO.File]::WriteAllText((Join-Path $build ($file + '.sha256')), $hash + '  ' + $file + "`r`n", [Text.ASCIIEncoding]::new())
     }
@@ -95,7 +95,7 @@ function New-PluriBotReleaseRecordText {
 
     # The release record of $Tag, as records/releases/README.md describes it, naming the hashes of the fixture's engine file and base, with
     # each field of $Change put in place of its value.
-    $hash = { param($Name) [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $Fixture.Build $Name)))) }
+    $hash = { param($Name) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $Fixture.Build $Name)))).ToLowerInvariant() }
     $record = [ordered]@{ schema = 1; tag = $Tag; engine_version = [int]$Tag.Substring(1); engine_sha256 = (& $hash 'engine.cmd'); base_sha256 = (& $hash 'Pluri-Bot.cmd'); commit = $null; outcomes = [ordered]@{}; superseded = $null }
     foreach ($key in $Change.Keys) { $record[$key] = $Change[$key] }
 
@@ -193,7 +193,7 @@ function New-PluriBotCandidateFixture {
     }
     $null = & $git @('checkout', '--quiet', '--detach', $commits[1])
     $null = & $git @('push', '--quiet', 'origin', ($commits[0] + ':refs/heads/main'), ($commits[1] + ':refs/heads/r/v7'))
-    $hash = { param([string]$File) [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $fixture.Build $File)))) }
+    $hash = { param([string]$File) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $fixture.Build $File)))).ToLowerInvariant() }
     $hashes = @{ engine_sha256 = (& $hash 'engine.cmd'); base_sha256 = (& $hash 'Pluri-Bot.cmd') }
     Write-PluriBotReleaseBuildRecord -Fixture $fixture -Tag 'v7' -Change $hashes
 

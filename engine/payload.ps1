@@ -1409,7 +1409,7 @@ public static class PluriBotFingerprintNative
 
     private static string Fingerprint(string prefix, List<string> kept)
     {
-        return Convert.ToHexStringLower(SHA256.HashData(new UTF8Encoding(false).GetBytes(prefix + string.Join(",", kept))));
+        return Convert.ToHexString(SHA256.HashData(new UTF8Encoding(false).GetBytes(prefix + string.Join(",", kept)))).ToLowerInvariant();
     }
 }
 '@
@@ -1779,7 +1779,7 @@ function Get-PluriBotBootstrapIdentity {
     $begin = [Array]::IndexOf($lines, $beginMarker)
     $end = [Array]::IndexOf($lines, $endMarker)
     if ($begin -le 1 -or $end -le $begin -or $lines[-2] -cne $endMarker -or @($lines[1..($begin - 1)] | Where-Object { $_.Length -gt 0 }).Count -eq 0) { throw [FormatException]::new('Invalid payload placement.') }
-    $sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes))
+    $sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
     $identity = [pscustomobject]@{ Version = $batchVersion; Sha256 = $sha256; Length = $Bytes.Length; Bytes = $Bytes.Clone(); EngineForm = $false; Mark = $mark; EngineSha256 = $null; MissionSha256 = $null; MissionId = $null; MissionVersion = $null; PackageFile = $null; MissionFiles = $null; Project = $null; Seed = $null; State = $null; PublishedBytes = $null; PublishedSha256 = $sha256; StateKnown = $false }
     $sections = Get-PluriBotSectionLayout -Lines $lines -Begin $begin
     $names = @($sections | ForEach-Object { $_.Name })
@@ -1797,9 +1797,9 @@ function Get-PluriBotBootstrapIdentity {
     }
     $engineBytes = $utf8.GetBytes([string]::Join($newline, $engineLines))
     $publishedBytes = $utf8.GetBytes([string]::Join($newline, $publishedLines))
-    $identity.EngineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($engineBytes))
+    $identity.EngineSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($engineBytes)).ToLowerInvariant()
     $identity.PublishedBytes = $publishedBytes
-    $identity.PublishedSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($publishedBytes))
+    $identity.PublishedSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($publishedBytes)).ToLowerInvariant()
     # The engine form is the engine text alone: every section empty and no mark, so its SHA-256 is its engine hash.
     $isEngineForm = $null -eq $mark -and @($sections | Where-Object { $_.Body.Count -gt 0 }).Count -eq 0
     if ($EngineForm) {
@@ -2084,7 +2084,7 @@ function Get-PluriBotMissionHash {
             $stream.Write($content, 0, $content.Length)
         }
 
-        return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
+        return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray())).ToLowerInvariant()
     }
     finally { $stream.Dispose() }
 }
@@ -4880,7 +4880,7 @@ function Get-PluriBotSharedStateStamp {
         $pieces.Add([string]$State.Stage.CommandSnapshot.LeafIdentity)
         $pieces.Add([string]$State.Stage.MetadataSnapshot.LeafIdentity)
         if ($null -ne $State.Stage.Identity) { $pieces.Add($State.Stage.Identity.Sha256) }
-        if ($null -ne $State.Stage.Metadata) { $pieces.Add([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([byte[]]$State.Stage.Metadata.Bytes))) }
+        if ($null -ne $State.Stage.Metadata) { $pieces.Add([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$State.Stage.Metadata.Bytes)).ToLowerInvariant()) }
     }
 
     return [string]::Join('|', $pieces)
@@ -5969,7 +5969,7 @@ function Get-PluriBotRemoteCandidate {
     $tag = $latest.Tag
     $expected = ConvertFrom-PluriBotChecksumAsset -Bytes (Read-PluriBotReleaseAsset -Asset $latest.Checksum -Limit 4096 -Tag $tag) -Tag $tag
     $bytes = Read-PluriBotReleaseAsset -Asset $latest.Package -Limit 4MB -Tag $tag
-    $actual = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
+    $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
     if ($actual -cne $expected) { throw (New-PluriBotReleaseRefusal ('The package of release ' + $tag + ' does not match its checksum asset.')) }
     if ($null -ne $latest.Package.Digest -and $actual -cne $latest.Package.Digest) { throw (New-PluriBotReleaseRefusal ('The package of release ' + $tag + ' does not match the digest GitHub reports for it.')) }
     try { $identity = Get-PluriBotBootstrapIdentity $bytes }
@@ -6210,7 +6210,7 @@ function Read-PluriBotChannelStatus {
 function New-PluriBotLaunchChannel {
     param([int]$CurrentEngine, [string]$CurrentRelease = 'none')
 
-    $token = [Convert]::ToHexStringLower([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+    $token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
     $launchId = Get-PluriBotBoundLaunchId $token
     $lock = Enter-PluriBotBootstrapLock
     $lease = $null
@@ -8374,7 +8374,7 @@ function Initialize-PluriBotSessionSnapshot {
     param([Parameter(Mandatory)][string]$GameDirectory, [Parameter(Mandatory)][string[]]$ExcludedPaths, [Parameter(Mandatory)][bool]$IsRepository, [int]$EntryLimit = $script:PluriBotSessionSnapshotEntryLimit)
 
     $result = [pscustomobject]@{ Status = 'not-applicable'; Id = '' }
-    $snapshotId = [Convert]::ToHexStringLower([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+    $snapshotId = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
     $bytes = $null
     if (-not $IsRepository) {
         # The listing runs before the bootstrap lock is taken, so a large game directory does not hold up other launches.
@@ -8565,6 +8565,7 @@ $script:PluriBotReleaseNotesByVersion = [ordered]@{
     5 = @(
         'A package started on a computer without PowerShell 7 now offers to install it from Microsoft through WinGet. The launch goes on after the installation if the package finds the new PowerShell 7. Otherwise the package asks you to start it again in a new window. It installs nothing unless you answer yes. When it cannot install PowerShell 7, or you answer no, it says why and shows Microsoft''s install page. Before, the window closed without a message.'
         'A package now also finds PowerShell 7 in the folders where WinGet and the older installer put it when the PATH does not name them.'
+        'A package now also runs in PowerShell 7.4. When it finds an older version, it names that version, says how to update it and stops. Before, a launch in PowerShell 7.4 or an older version ended with an error about a missing method.'
     )
 }
 # A key counts only when no further input arrives within this window; faster input is pasted text, such as a path a drop types in.
@@ -9399,7 +9400,7 @@ function Write-PluriBotChangesBox {
 function Get-PluriBotFileSha256 {
     param([Parameter(Mandatory)][string]$Path)
 
-    return [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path)))
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))).ToLowerInvariant()
 }
 
 function Write-PluriBotEngineBackupLine {

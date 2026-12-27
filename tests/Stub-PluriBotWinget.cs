@@ -4,7 +4,9 @@ using System.IO;
 
 // Stands in for winget.exe and, copied under the name pwsh.exe, for the PowerShell 7 that WinGet would install.
 // As winget.exe it logs its own path and its arguments. Its "install" puts pwsh.exe where WinGet's own package puts it, unless told to
-// fail or to put it nowhere. As pwsh.exe it passes its command line on to the real PowerShell 7, whose path the case supplies.
+// fail or to put it nowhere. As pwsh.exe it passes its command line on to the real PowerShell 7, whose path the case supplies. When the
+// case names a version, the real PowerShell 7 answers the wrapper's first question as if it had that version. The version "none" stands
+// for a pwsh.exe that Windows does not let start.
 public static class StubPluriBotWinget
 {
     public static int Main(string[] arguments)
@@ -52,6 +54,17 @@ public static class StubPluriBotWinget
     {
         // The command line as it stands, without the program name in front, so no argument is quoted anew.
         string line = Environment.CommandLine;
+        string version = Environment.GetEnvironmentVariable("PLURI_BOT_TEST_PWSH_VERSION");
+        if (version == "none")
+        {
+            return 1;
+        }
+
+        if (version != null)
+        {
+            line = line.Replace("$PSVersionTable.PSVersion", "([semver]'" + version + "')");
+        }
+
         if (line.Contains("-SelfPath"))
         {
             // The payload takes its arguments from these variables, so they show what the wrapper hands on.

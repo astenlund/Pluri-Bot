@@ -285,7 +285,7 @@ Invoke-PluriBotCase 'package what''s-changed box shows its record and the releas
         # The update was a whole-file Take over a local engine, as its record of the engine backup says, so it replaced no mission edit, and
         # the previous published mission differs. FromPair primes only the engine half: the copy before the update ran a local engine on an
         # unedited mission.
-        $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-" + [string]$script:CandidateIdentity.MissionVersion); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
+        $update = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-" + [string]$script:CandidateIdentity.MissionVersion); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); EngineBackupSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($localPackage)).ToLowerInvariant() }
         $identity = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateDevBytes -Files $raisedMission -State (New-PluriBotStateLines -Update $update)) -Strict
         $script:PluriBotConsole = New-PluriBotSubstitutedConsole @()
         Write-PluriBotChangesBox -Identity $identity -Path $path
@@ -555,7 +555,7 @@ Invoke-PluriBotCase 'package box offers the release''s mission after an engine-o
     [IO.File]::WriteAllBytes((Get-PluriBotEngineBackupPath $path), $localPackage)
     # FromPair primes both halves: the copy before the update ran a local engine and held the edited mission the update kept. The
     # what's-changed case primes only the engine half, because its copy's mission was unedited.
-    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1'"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); KeptMission = $true; OfferedMissionHash = $null; EngineBackupSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($localPackage)) }
+    $quiet = [pscustomobject]@{ FromVersion = $script:CandidateVersion; FromPair = ([string]$script:CandidateVersion + "'-1'"); FromMissionHash = ('e' * 64); FromSha256 = ('d' * 64); KeptMission = $true; OfferedMissionHash = $null; EngineBackupSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($localPackage)).ToLowerInvariant() }
     # Known notes for each half: the engine changed, so the box shows the engine's notes, and the kept mission is the user's own, so the
     # box never shows its notes.
     $project = $script:PackageUtf8.GetString($script:CandidateIdentity.MissionFiles['PROJECT.json']) | ConvertFrom-Json -AsHashtable
