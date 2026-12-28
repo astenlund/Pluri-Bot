@@ -196,6 +196,8 @@ A new mission, in its own package, installs an AI host on a computer that has no
   **Requires:** [Composable AI bootstrap builder: Scripted execution and export](features/composable-bootstrap-builder.md).
 - **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
   **Requires:** [AI host setup mission: Install and sign in](features/ai-host-setup-mission.md), [Multi-mission packages: Combined launch](features/multi-mission-packages.md).
+- **PowerShell 7 removal.** Clean-up also removes PowerShell 7 when the package setting is "nothing" and the package installed it. This slice has a low priority and may never be built.
+  **Requires:** [AI host setup mission: Install and sign in](features/ai-host-setup-mission.md).
 
 **Requires:** none.
 
