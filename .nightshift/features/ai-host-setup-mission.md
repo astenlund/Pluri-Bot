@@ -4,7 +4,7 @@ A new mission would install an AI host on a computer that has none (user idea, 2
 
 The feature has three slices:
 
-1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5, and the section "PowerShell 7 offer as built" describes it.
+1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5 but has not shipped, because the test that the section "Test of the real installation" describes must pass first. The section "PowerShell 7 offer as built" describes it.
 2. **Install and sign in.** The setup mission installs an AI host, signs the user in and offers clean-up. It waits for the scripted execution mode.
 3. **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
 
@@ -55,10 +55,33 @@ The wrapper, `engine/wrapper.cmd`, does all of this before it loads the payload:
 - When PowerShell 7 is still missing and the wrapper finds WinGet, it asks, and only `yes` or `y` installs it. The question goes to the console itself, so a person sees it also when the output is redirected. The wrapper does not ask when its input is redirected, when `LOCALAPPDATA` is not set, or for an internal mode or a payload dump, also when `--host` or `--model` stands in front of it.
 - WinGet installs the package `Microsoft.PowerShell` from the source `winget`. [Microsoft's install page](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows) recommends WinGet for Windows clients. A policy or a user can give another source the name `winget`, and WinGet then uses that source instead of Microsoft's. So the wrapper first asks WinGet for the address behind that name, and it installs nothing unless the address is `https://cdn.winget.microsoft.com/cache`, which Microsoft uses. It asks again right before the installation, because every WinGet call looks the name up anew. A change in the moment between that answer and the installation would still go unnoticed, because WinGet selects a source only by its name. The wrapper does not check the package itself and relies on the checks that WinGet makes.
 - Before it installs anything, the wrapper asks WinGet whether PowerShell is already installed. It goes on only when WinGet answers that it found no package. Otherwise WinGet could upgrade an installation that the user made, and the record would claim that installation for the package. The installation also runs with `--no-upgrade`, in case another installer finishes between the check and the installation.
-- The record is `%LOCALAPPDATA%\Pluri-Bot\engine\installed-powershell.json`, which names the package and the source. Before the installation, each launch creates a folder of its own beside it, `installed-powershell.<number>.tmp`, prepares the record there, and installs nothing when that fails. Only after a successful installation does the wrapper move the prepared record to its place. If it cannot move it, the wrapper prints a warning and goes on, so a missing record does not prove that no package installed PowerShell 7. A `.tmp` folder that is left proves nothing about an installation. No engine code reads this file yet. It exists for the clean-up of the slice Install and sign in.
+- The record is `%LOCALAPPDATA%\Pluri-Bot\engine\installed-powershell.json`, which names the WinGet package `Microsoft.PowerShell` and the WinGet source `winget`. Before the installation, each launch creates a folder of its own beside it, `installed-powershell.<number>.tmp`, prepares the record there, and installs nothing when that fails. Only after a successful installation does the wrapper move the prepared record to its place. If it cannot move it, the wrapper prints a warning and goes on, so a missing record does not prove that no package installed PowerShell 7. A `.tmp` folder that is left proves nothing about an installation. No engine code reads this file yet. It exists for the clean-up of the slice Install and sign in.
 - When the wrapper cannot find or install PowerShell 7, when it finds an older version, or when the `pwsh.exe` that it found does not start, it says why it stopped, shows the address of the install page and ends with exit code 1. It waits for a key first when a person can answer, so that a double-clicked window stays open. An internal mode or a payload dump ends without waiting.
 
 When WinGet is missing, the wrapper does not download PowerShell 7 in another way. The user agreed to that limit on 2026-12-27.
+
+## Test of the real installation
+
+Engine v5 is not released until this test has passed (user decision, 2026-12-28). The suite tests the wrapper against a stub WinGet, so this test is the only one that installs PowerShell 7. A result counts only for the engine whose SHA-256 it names, so a change to the engine needs a new test.
+
+The test needs a Windows computer or a virtual machine that has WinGet and no PowerShell 7. Sign in with a standard Windows account, not an administrator account. Use an account under which no Pluri-Bot package has run, because an earlier run can leave an installation record or trust in an engine. On a virtual machine, take a snapshot first, so that the test can be repeated.
+
+1. On the development computer, build the package from the commit that is meant for the release. Run `pwsh -NoProfile -File tools/Build-Release.ps1 -ReleaseCandidate HEAD`, and copy `build/Pluri-Bot.cmd` to a folder on the test computer. Keep the file name.
+2. On the test computer, open a Command Prompt in the ordinary way, not as administrator, and check the starting state:
+   - `where winget` shows a path.
+   - `where pwsh` finds nothing, and none of the folders `%LOCALAPPDATA%\Microsoft\WindowsApps`, `%ProgramFiles%\PowerShell\7` and `%ProgramFiles(x86)%\PowerShell\7` holds a `pwsh.exe`. The package also looks in these folders.
+   - `whoami /groups | findstr S-1-5-32-544` shows nothing. If it shows a line, the account belongs to the administrators, and Windows can then be set to give an installation administrator rights without a question. Use a standard account instead.
+   - The folder `%LOCALAPPDATA%\Pluri-Bot` does not exist. If it exists, use another account.
+3. Double-click `Pluri-Bot.cmd`. The package says that it did not find PowerShell 7 and asks whether to install it. Answer `yes`.
+4. Wait for the installation. Note whether Windows asks for permission or for the password of an administrator.
+5. Check that the same window goes on without an error or a warning and asks whether to trust the engine of the package. Note the SHA-256 in the question. Leave the question open for the next step.
+6. In a new Command Prompt, run `powershell -NoProfile -Command "Get-Process pwsh | Select-Object -ExpandProperty Path"` and note the path. If the path contains a folder named `WindowsApps`, the package started PowerShell 7 through its alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`. If the path ends with `PowerShell\7\pwsh.exe`, WinGet used the MSI installer. Both are a pass. Then choose "Do not trust it" in the window of the package, which ends the launch.
+7. Check that the file `%LOCALAPPDATA%\Pluri-Bot\engine\installed-powershell.json` exists and that its folder holds no folder whose name starts with `installed-powershell.` and ends with `.tmp`.
+8. Double-click the package again. It must not offer the installation again, and it must ask the same question about trust. Choose "Do not trust it" again.
+9. Open a new Command Prompt. Run `winget list --id Microsoft.PowerShell --exact --source winget` and then `echo %ERRORLEVEL%`, which must show 0.
+10. In the same window, run `winget install --id Microsoft.PowerShell --exact --source winget --no-upgrade` and then `echo %ERRORLEVEL%`. WinGet must say that the package is already installed, and the number must not be 0. [WinGet's list of return codes](https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md) gives -1978335135 for that. If WinGet stops for another reason, such as a lost connection, repeat this step. The wrapper relies on this refusal, because it would take 0 as a sign that it installed PowerShell 7 itself.
+
+The test has passed when every step gives the result that it describes. If the package stops instead, note its message and the code that the message names. If Windows asks for permission in step 4, the user decides whether version 5 can be released like that. Record these points in this section: the result, the date, the SHA-256 from step 5, the answer from step 4, the path from step 6, and the versions of Windows, WinGet and PowerShell.
 
 ## Carried over from Offer AI host install
 These decisions were settled for the engine offer on 2026-11-01. They apply to this mission unless later design changes them.
@@ -73,7 +96,7 @@ These decisions were settled for the engine offer on 2026-11-01. They apply to t
 
 ### PowerShell 7 offer
 
-- Whether the real installation works on a computer that has WinGet and no PowerShell 7. The suite tests the wrapper against a stub WinGet, so three points are untested: whether the installation needs administrator rights, whether `pwsh.exe` appears in the WindowsApps folder at once, and whether the launch then goes on in the same window. The test needs such a computer or a virtual machine.
+- Whether the real installation works on a computer that has WinGet and no PowerShell 7. The suite tests the wrapper against a stub WinGet, so three points are untested: whether the installation needs administrator rights, whether `pwsh.exe` appears in the WindowsApps folder at once, and whether the launch then goes on in the same window. The section "Test of the real installation" describes the test that answers this before engine v5 is released. If WinGet uses the MSI installer in that test, the point about the WindowsApps folder stays open.
 - Whether clean-up may treat an installation by any Pluri-Bot package as its own. The record says that a package installed PowerShell 7, but it does not say which package did. It also does not show that the PowerShell 7 that is there now is that installation, because the user may have removed it and installed PowerShell 7 again since.
 
 ### Install and sign in
