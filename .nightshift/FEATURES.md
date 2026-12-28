@@ -215,13 +215,12 @@ Draw every engine screen in place within the console's alternate screen buffer, 
 
 ### [Shared release tools](features/shared-release-tools.md)
 
-Pluri-Bot holds the release tools and a GitHub Actions workflow that every mission repository uses, so that a new mission is simple to create. The user accepted a design for this in DLSS5-Bot, which waits for Pluri-Bot's part.
+Pluri-Bot is to hold the release tools and a GitHub Actions workflow that every mission repository uses, so that a new mission is simple to create. The user accepted a design for this in DLSS5-Bot, which waits for Pluri-Bot's part.
 
 **Slices:**
 
-- **Engine probes.** The live probes of the AI hosts and the comparison of the functions that start a host move from DLSS5-Bot into Pluri-Bot's engine release.
+- ~~**Engine probes.** Pluri-Bot's engine release checks the engine against the real Claude Code with a live probe of the account check.~~ (Shipped; see FEATURES_HISTORY.md.)
 - **Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow. Two short files in each of them replace its own release tools and call Pluri-Bot.
-  **Requires:** [Shared release tools: Engine probes](features/shared-release-tools.md).
 
 **Requires:** none.
 

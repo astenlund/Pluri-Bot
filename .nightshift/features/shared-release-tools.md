@@ -1,30 +1,29 @@
 # Shared release tools
 
-Pluri-Bot would hold the release tools and a GitHub Actions workflow that every mission repository uses, and each mission repository would only call them. The purpose is to make a new mission simple to create and to maintain. The user agreed to this direction on 2026-12-27 and accepted a design for it in DLSS5-Bot, [Shared release design](https://github.com/astenlund/DLSS5-Bot/blob/5663220e7f5d42143a4cad86c8d3d93849c5bd1b/.claude/specs/2026-12-27-shared-release-design.md). DLSS5-Bot has put its own release workflow on hold until Pluri-Bot has built its part. How Pluri-Bot builds that part has not been discussed.
+Pluri-Bot would hold the release tools and a GitHub Actions workflow that every mission repository uses, and each mission repository would only call them. The purpose is to make a new mission simple to create and to maintain. The user agreed to this direction on 2026-12-27 and accepted a design for it in DLSS5-Bot, [Shared release design](https://github.com/astenlund/DLSS5-Bot/blob/5663220e7f5d42143a4cad86c8d3d93849c5bd1b/.claude/specs/2026-12-27-shared-release-design.md). DLSS5-Bot has put its own release workflow on hold until Pluri-Bot has built its part. How Pluri-Bot builds the second slice has not been discussed.
 
 The feature has two slices:
 
-1. **Engine probes.** The live probes of the AI hosts become a part of Pluri-Bot's engine release.
+1. **Engine probes.** Pluri-Bot's engine release checks the engine against the real Claude Code with a live probe of the account check. This slice is built.
 2. **Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow.
 
 The design needs both slices before DLSS5-Bot can replace its own tools. The probes come first because they are the smaller part, and because the backlog makes every later slice wait for the first one.
 
 ## Engine probes
 
-DLSS5-Bot holds three probes that run the installed AI hosts, although they test engine code:
+This slice was built on 2026-12-28 and reduced on 2026-12-29. `tools/Probe-AccountCheck.ps1` asks the installed Claude Code which account is signed in, and the engine's own check must accept that account, directly and through a `.cmd` file. The release suite cannot show this, because it uses only a stub Claude Code. The probe asks the user nothing, takes a few seconds and stores nothing.
 
-- `Probe-AccountCheck.ps1` runs the account check of Claude Code as the engine does.
-- `Probe-ApprovalModes.ps1` starts the installed hosts in each approval mode, and the user checks each window and answers.
-- `Probe-MissionMerge.ps1` lets each installed host merge an edited mission, and the user takes part in it.
+The agent runs the probe before it pushes a release candidate. A failure stops the engine release. A probe that could not run does not stop it, for example when nobody is signed in to Claude Code.
 
-`Compare-LaunchFunctions.ps1` compares the functions that start a host or run its account check in two packages. When none of them changed, the earlier results of the account check and the approval modes still count.
+The accepted design also planned a probe of the approval modes, a probe of the mission merge and a comparison of the engine code that the probes depend on, which decided whether an earlier result still counted. Both probes needed the user at a console. They were built, and both passed on engine v5 on 2026-12-29. On that day, the user decided to remove them for these reasons:
 
-These decisions apply, which the user accepted with the design:
+- The manual steps slowed the releases down, and no recorded run before a release had found a problem.
+- After a pass, they became due again only when the engine code changed, so they did not notice a new version of a host that broke something.
+- The comparison existed mainly to avoid repeating the manual probes. The account probe is quick enough to run before every candidate.
 
-- The probes and the comparison move to Pluri-Bot's engine release, so that one result per engine serves every mission.
-- A failed probe blocks the engine release. A probe that could not run does not block it, but it is due again at the next engine release.
+With them went the only release step that showed that the real hosts accept the engine's launch arguments and can complete a merge. The suite covers that code only with stub hosts. Therefore, whoever adds or alters a launch argument starts the real program with it while building the change, as the release procedure in `AGENTS.md` says.
 
-DLSS5-Bot reported on 2026-12-27 that it had not run the probes on engine v4, although v4 changes functions that are involved in starting a host. The design asks for one run of the probes on v4 before DLSS5-Bot releases a package with that engine. A probe that could not run does not hold that release back either.
+DLSS5-Bot keeps its copies of the probes and of `Compare-LaunchFunctions.ps1` until it switches to the shared tools or decides otherwise.
 
 ## Shared tools and workflow
 
@@ -36,16 +35,9 @@ DLSS5-Bot reported on 2026-12-27 that it had not run the probes on engine v4, al
 
 The design says which checks of a mission release stay, which are dropped and how a failed run is handled.
 
-A mission other than `dlss5` can build and test with these tools, but it cannot pass the live check or the interop cases yet. The engine names `astenlund/DLSS5-Bot` as its only release repository. The slice "Updates for published bundles" of [Multi-mission packages](multi-mission-packages.md) holds the change that lets a package name its own release repository. DLSS5-Bot does not need that change.
+When this slice is built, a mission other than `dlss5` will be able to build and test with these tools, but it will not pass the live check or the interop cases before the slice "Updates for published bundles" of [Multi-mission packages](multi-mission-packages.md) is delivered. Until then, the engine names `astenlund/DLSS5-Bot` as its only release repository, and that slice lets a package name its own. DLSS5-Bot does not need that change.
 
 ## Open questions
-
-### Engine probes
-
-- When in the engine release do the probes run, and where is their result recorded? They need installed hosts, and two of them need the user, so they do not fit a job on a GitHub-hosted runner.
-- Which package do the probes and the comparison test? They read a DLSS5-Bot package today.
-
-### Shared tools and workflow
 
 - How much code do Pluri-Bot's own release workflow and the workflow for missions share?
 - Which of the shared tools does Pluri-Bot already have in a form that a mission can use?
