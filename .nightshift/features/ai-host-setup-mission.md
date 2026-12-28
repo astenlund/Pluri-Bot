@@ -4,7 +4,7 @@ A new mission would install an AI host on a computer that has none (user idea, 2
 
 The feature has three slices:
 
-1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5 but has not shipped, because the test that the section "Test of the real installation" describes must pass first. The section "PowerShell 7 offer as built" describes it.
+1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5 but has not shipped. The test that the section "Test of the real installation" describes has passed, so the slice ships when engine v5 is released. The section "PowerShell 7 offer as built" describes it.
 2. **Install and sign in.** The setup mission installs an AI host, signs the user in and offers clean-up. It waits for the scripted execution mode.
 3. **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
 
@@ -83,6 +83,18 @@ The test needs a Windows computer or a virtual machine that has WinGet and no Po
 
 The test has passed when every step gives the result that it describes. If the package stops instead, note its message and the code that the message names. If Windows asks for permission in step 4, the user decides whether version 5 can be released like that. Record these points in this section: the result, the date, the SHA-256 from step 5, the answer from step 4, the path from step 6, and the versions of Windows, WinGet and PowerShell.
 
+### Result on 2026-12-28
+
+The test passed: every step gave the result that it describes. It ran in a new Hyper-V virtual machine, under a standard account that had not run a Pluri-Bot package before.
+
+- Engine SHA-256 from step 5: `b5430ef80fed99d984b6e63d92caa3f65f1d4645b2e43246db383ad94f58533d`.
+- Permission in step 4: Windows asked neither for permission nor for the password of an administrator.
+- Path from step 6: `C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe`. WinGet installed the MSIX package, and the package started PowerShell 7 through its alias.
+- Return code from step 10: -1978335135, with the message "A package version is already installed. Installation cancelled."
+- Versions: Windows 11 Enterprise Evaluation 10.0.26300.10251, WinGet 1.6.10121 and PowerShell 7.7.1.
+
+The test did not cover an installation through the MSI installer, because WinGet chose the MSIX package.
+
 ## Carried over from Offer AI host install
 These decisions were settled for the engine offer on 2026-11-01. They apply to this mission unless later design changes them.
 
@@ -96,7 +108,6 @@ These decisions were settled for the engine offer on 2026-11-01. They apply to t
 
 ### PowerShell 7 offer
 
-- Whether the real installation works on a computer that has WinGet and no PowerShell 7. The suite tests the wrapper against a stub WinGet, so three points are untested: whether the installation needs administrator rights, whether `pwsh.exe` appears in the WindowsApps folder at once, and whether the launch then goes on in the same window. The section "Test of the real installation" describes the test that answers this before engine v5 is released. If WinGet uses the MSI installer in that test, the point about the WindowsApps folder stays open.
 - Whether clean-up may treat an installation by any Pluri-Bot package as its own. The record says that a package installed PowerShell 7, but it does not say which package did. It also does not show that the PowerShell 7 that is there now is that installation, because the user may have removed it and installed PowerShell 7 again since.
 
 ### Install and sign in
