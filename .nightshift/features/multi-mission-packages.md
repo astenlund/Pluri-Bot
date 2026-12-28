@@ -2,10 +2,10 @@
 
 Let one `.cmd` package carry several missions (user idea, 2026-12-12). Pluri-Bot is multi-purpose, so this design speaks of a mission's target rather than a game, although the first missions it combines serve games (user direction, 2026-12-12). Connected to the [Composable AI bootstrap builder](composable-bootstrap-builder.md), whose absorb today takes loose mission files into the one mission a package carries, and to the [HDR mission](hdr-mission.md) and [Reflex 2 mission](reflex2-mission.md) drafts, whose packages could be combined with DLSS5-Bot this way.
 
-The feature has four slices. The user settled the decisions in the next three sections on 2026-12-26 and 2026-12-27, when the draft graduated. The section "Combined launch" keeps its open questions until that slice is designed.
+The feature has four slices. The user settled the decisions in the next three sections on 2026-12-26 and 2026-12-27, when the draft graduated, except where an entry names another date. The section "Combined launch" keeps its open questions until that slice is designed.
 
 1. **Several missions, one at a time.** A package holds several missions, and the user chooses one mission for each launch.
-2. **Updates for published bundles.** A published package with several missions updates itself from its own releases.
+2. **Updates for published bundles.** A published package with several missions updates itself from its own releases. So does a published package that holds one mission other than `dlss5`.
 3. **Updates for each mission.** Each mission in a package upgrades on its own.
 4. **Combined launch.** Several missions run in one session, which starts with research agents.
 
@@ -26,6 +26,7 @@ The feature has four slices. The user settled the decisions in the next three se
 
 - A published package with several missions, such as Render-Bot, updates itself from its own releases, not from those of its missions. The user raised this need on 2026-12-26.
 - The package declares its own release repository, as it declares its own file name. Today the engine checks only DLSS5-Bot's releases.
+- This also applies to a published package that holds one mission (user decision, 2026-12-28, on the inbox report `2026-12-27-dlss5-bot-shared-release-tools.md`). Today only a package with the mission ID `dlss5` can update itself, so a second mission in a repository of its own could not. The [shared release tools](shared-release-tools.md) let such a mission build and test, but its release cannot pass the update checks before this work ships.
 - A whole-file update applies only while the package is unmodified, which means that it holds exactly the missions and the engine that its publisher shipped. While the content differs, because the user has added, removed or edited a mission or has accepted an engine from another package, the package only reports that a newer release exists. The engine compares the content and does not remember earlier changes, so a package whose content matches the published one again also updates again (user decision, 2026-12-27).
 - This slice must ship before Render-Bot's first release.
 
@@ -57,6 +58,7 @@ These questions are for the design of the slice:
 ### Updates for published bundles
 
 - What evidence does the engine require before it trusts a release from a repository that the package itself declares?
+- Should updates for a package with one mission ship before the slice "Several missions, one at a time"? They do not need a package that holds several missions, but the backlog makes every later slice of this feature wait for the first one.
 
 ### Updates for each mission
 

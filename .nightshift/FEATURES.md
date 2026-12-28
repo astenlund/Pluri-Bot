@@ -163,7 +163,7 @@ One `.cmd` package carries several missions. It absorbs other packages, keeps th
 **Slices:**
 
 - **Several missions, one at a time.** Absorbing other packages, choosing one mission for each launch, and removing or exporting a mission. A package with several missions does not update itself in this slice.
-- **Updates for published bundles.** A published package with several missions updates itself from its own releases while its missions and engine are the ones that its publisher shipped, and otherwise only reports a newer release.
+- **Updates for published bundles.** A published package with several missions updates itself from its own releases while its missions and engine are the ones that its publisher shipped, and otherwise only reports a newer release. The slice also lets a published package with one mission other than `dlss5` update itself from its own release repository.
 - **Updates for each mission.** Each mission in a package upgrades on its own from its GitHub releases.
 - **Combined launch.** Several missions run in one session. Each mission gets a research agent, and the controlling agent chooses the way forward and the order of the missions.
 
@@ -208,6 +208,20 @@ A new mission, in its own package, installs an AI host on a computer that has no
 ### [Fixed-screen menu](features/fixed-screen-menu.md)
 
 Draw every engine screen in place within the console's alternate screen buffer, using ANSI escape sequences instead of printing new lines, so that the console never grows a scrollbar while the engine owns it. The proposed direction gives each kind of component its own renderer, with a text component that pages and reflows when the window is resized.
+
+**Requires:** none.
+
+## Releases
+
+### [Shared release tools](features/shared-release-tools.md)
+
+Pluri-Bot holds the release tools and a GitHub Actions workflow that every mission repository uses, so that a new mission is simple to create. The user accepted a design for this in DLSS5-Bot, which waits for Pluri-Bot's part.
+
+**Slices:**
+
+- **Engine probes.** The live probes of the AI hosts and the comparison of the functions that start a host move from DLSS5-Bot into Pluri-Bot's engine release.
+- **Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow. Two short files in each of them replace its own release tools and call Pluri-Bot.
+  **Requires:** [Shared release tools: Engine probes](features/shared-release-tools.md).
 
 **Requires:** none.
 
