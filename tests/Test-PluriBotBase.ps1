@@ -1175,6 +1175,11 @@ try {
         & $refuses (& $check -Extra @('-AllowPublished') -Rules @($drafted, $givenUp)) 'Engine version 7 has been given up' 'a rerun of a draft that was given up'
         & $refuses (& $check -Extra @() -Rules @($drafted, @{ match = $mainRecord; exit = 1 })) "The release record of $tag on main could not be read" 'an unreadable record on main'
         & $passes (& $check -Extra @('-AllowPublished') -Rules @((& $listed @(& $published $tag $false)), $givenUp)) 'a rerun of a published release that was given up'
+        # A record on main without the field counts as not given up.
+        $withoutField = & $onMain
+        $withoutField.stdout = $withoutField.stdout | ConvertFrom-Json -DateKind String | Select-Object -ExcludeProperty superseded | ConvertTo-Json -Depth 3
+        Assert-PluriBotTrue ($withoutField.stdout.Contains('"base_sha256"') -and -not $withoutField.stdout.Contains('superseded')) "The fixture record still holds the superseded field, or lost another one: $($withoutField.stdout)"
+        & $passes (& $check -Extra @() -Rules @($drafted, $withoutField)) 'a record on main without the superseded field'
     }
 
     Invoke-PluriBotCase 'publication publishes only a draft that passes the release checks and reads back through a scratch folder, keeping a passing or failing readback over a failed retry' {

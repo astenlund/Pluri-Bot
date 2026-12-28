@@ -20,7 +20,7 @@ $version = [int]$match.Groups[1].Value
 $path = if ($RecordPath.Length -gt 0) { $RecordPath } else { Join-Path $repository ('records\releases\' + $Tag + '.json') }
 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "No release record for $Tag at $path." }
 $record = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false, $true)) | ConvertFrom-Json -DateKind String
-$field = { param($Name) $property = $record.PSObject.Properties[$Name]; if ($null -eq $property) { $null } else { $property.Value } }
+$field = { param($Name, $Source = $record) $property = $Source.PSObject.Properties[$Name]; if ($null -eq $property) { $null } else { $property.Value } }
 if ((& $field 'schema') -ne 1 -or (& $field 'tag') -cne $Tag -or (& $field 'engine_version') -ne $version) { $refusals.Add("The release record does not name schema 1, the tag $Tag and engine version $version.") }
 foreach ($name in @('engine_sha256', 'base_sha256')) { if ([string](& $field $name) -cnotmatch '\A[0-9a-f]{64}\z') { $refusals.Add("The release record's $name is not a SHA-256.") } }
 if (-not $Assets) {
@@ -61,7 +61,8 @@ if (-not $Offline) {
             $mainText = & gh api ('repos/' + $script:PluriBotReleaseRepository + '/contents/records/releases/' + $Tag + '.json?ref=refs%2Fheads%2Fmain') -H 'Accept: application/vnd.github.raw+json' | Out-String
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mainText)) { $refusals.Add("The release record of $Tag on main could not be read, so whether the version has been given up is unknown.") }
             else {
-                $superseded = ($mainText | ConvertFrom-Json -DateKind String).superseded
+                # A record without the field counts as not given up.
+                $superseded = & $field 'superseded' ($mainText | ConvertFrom-Json -DateKind String)
                 if ($null -ne $superseded) { $refusals.Add("Engine version $version has been given up: superseded in its release record on main says '$superseded'.") }
             }
         }
