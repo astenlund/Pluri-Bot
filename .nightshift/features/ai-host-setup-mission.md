@@ -4,7 +4,7 @@ A new mission would install an AI host on a computer that has none (user idea, 2
 
 The feature has four slices:
 
-1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5 but has not shipped. The test that the section "Test of the real installation" describes has passed, so the slice ships when engine v5 is released. The section "PowerShell 7 offer as built" describes it.
+1. **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice shipped in engine v5 on 2026-12-29. The section "PowerShell 7 offer as built" describes it.
 2. **Install and sign in.** The setup mission installs an AI host, signs the user in and offers clean-up. It waits for the scripted execution mode.
 3. **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
 4. **PowerShell 7 removal.** Clean-up also removes PowerShell 7 when the setting is "nothing" and the package installed it. This slice has a low priority and may never be built (user decision, 2026-12-28). The other slices do not wait for it.
@@ -63,7 +63,7 @@ When WinGet is missing, the wrapper does not download PowerShell 7 in another wa
 
 ## Test of the real installation
 
-Engine v5 is not released until this test has passed (user decision, 2026-12-28). The suite tests the wrapper against a stub WinGet, so this test is the only one that installs PowerShell 7. A result counts only for the engine whose SHA-256 it names, so a change to the engine needs a new test.
+The user required this test to pass before engine v5 was released (user decision, 2026-12-28). The suite tests the wrapper against a stub WinGet, so this test is the only one that installs PowerShell 7. A result counts only for the engine whose SHA-256 it names, so a change to the engine needs a new test.
 
 The test needs a Windows computer or a virtual machine that has WinGet and no PowerShell 7. Sign in with a standard Windows account, not an administrator account. Use an account under which no Pluri-Bot package has run, because an earlier run can leave an installation record or trust in an engine. On a virtual machine, take a snapshot first, so that the test can be repeated.
 

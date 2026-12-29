@@ -191,17 +191,14 @@ A new mission, in its own package, installs an AI host on a computer that has no
 
 **Slices:**
 
-- **PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing. This slice is built in engine v5 and has not shipped. The test of the real installation, which the user required before the release of engine v5, passed on 2026-12-28 for the engine whose SHA-256 the feature record names.
+- ~~**PowerShell 7 offer.** The wrapper of every package offers to install PowerShell 7 when it is missing.~~ (Shipped in engine v5; see FEATURES_HISTORY.md.)
 - **Install and sign in.** The setup mission installs Claude Code or Codex CLI, completes the sign-in, also from another device, and offers clean-up when it runs again.
-  **Requires:** [Composable AI bootstrap builder: Scripted execution and export](features/composable-bootstrap-builder.md).
 - **Setup in a combined launch.** The setup mission runs before the other missions of a combined launch.
   **Requires:** [AI host setup mission: Install and sign in](features/ai-host-setup-mission.md), [Multi-mission packages: Combined launch](features/multi-mission-packages.md).
 - **PowerShell 7 removal.** Clean-up also removes PowerShell 7 when the package setting is "nothing" and the package installed it. This slice has a low priority and may never be built.
   **Requires:** [AI host setup mission: Install and sign in](features/ai-host-setup-mission.md).
 
-**Requires:** none.
-
-**External:** release of engine v5.
+**Requires:** [Composable AI bootstrap builder: Scripted execution and export](features/composable-bootstrap-builder.md).
 
 ## Console display
 
