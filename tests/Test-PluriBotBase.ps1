@@ -1013,6 +1013,26 @@ try {
         }
     }
 
+    Invoke-PluriBotCase 'tools resolve a relative path against the folder of the PowerShell session' {
+        # Each tool runs inside this process, whose own folder stays where it was while the session's folder moves.
+        $folder = Join-Path $script:ScratchRoot 'relative-paths'
+        $tools = Join-Path $PSScriptRoot '..\tools'
+        $null = New-Item -ItemType Directory -Force (Join-Path $folder 'mission')
+        Copy-Item -Path (Join-Path $PSScriptRoot 'fixtures\dlss5-mission\*') -Destination (Join-Path $folder 'mission')
+        foreach ($part in @('wrapper.cmd', 'payload.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\engine\$part") -Destination $folder }
+        Push-Location -LiteralPath $folder
+        try {
+            Assert-PluriBotTrue ([Environment]::CurrentDirectory -cne $folder) 'The case does not tell the two folders apart.'
+            $null = & (Join-Path $tools 'Join-Engine.ps1') -Wrapper 'wrapper.cmd' -Payload 'payload.ps1' -Output 'engine.cmd'
+            $null = & (Join-Path $tools 'Invoke-EngineAssembly.ps1') -Engine 'engine.cmd' -Mission 'mission' -Kind local -Output 'package.cmd'
+            $definitions = & (Join-Path $tools 'Get-PayloadDefinitions.ps1') -Path 'package.cmd'
+            $null = & (Join-Path $tools 'Compare-EngineAssembly.ps1') -Engine 'engine.cmd' -Mission 'mission' -WorkDirectory 'compared'
+        }
+        finally { Pop-Location }
+        foreach ($name in @('engine.cmd', 'package.cmd', 'compared')) { Assert-PluriBotTrue (Test-Path -LiteralPath (Join-Path $folder $name)) "A tool did not write $name into the session's folder." }
+        Assert-PluriBotTrue ("$definitions".Contains('function Get-PluriBotBootstrapIdentity')) 'The payload definitions were not read from the session''s folder.'
+    }
+
     Invoke-PluriBotCase 'release draft step creates a draft only when the listing shows none, completes an incomplete draft and stops over an unknown or conflicting release' {
         # Each run is the release workflow's draft step, first or rerun, with the stub answering the release listing in the state the row names.
         $fixture = New-PluriBotReleaseToolsFixture -Name 'release-draft-step'

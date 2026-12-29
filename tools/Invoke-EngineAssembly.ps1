@@ -17,9 +17,9 @@ if ($Kind -cnotin @('release', 'dev', 'local')) { throw "The build kind must be 
 # whose value cmd expands once and does not expand again. cmd /s /c strips only the outer pair of quotes, so each reference keeps its own
 # quotes, which protect spaces and the characters cmd treats as operators; a Windows path holds no quote.
 $info = [Diagnostics.ProcessStartInfo]::new('cmd.exe', ('/d /s /c ""%PLURI_BOT_ASSEMBLE_ENGINE%" --internal-assemble "%PLURI_BOT_ASSEMBLE_MISSION%" ' + $Kind + ' "%PLURI_BOT_ASSEMBLE_OUTPUT%""'))
-$info.Environment['PLURI_BOT_ASSEMBLE_ENGINE'] = [IO.Path]::GetFullPath($Engine)
-$info.Environment['PLURI_BOT_ASSEMBLE_MISSION'] = [IO.Path]::GetFullPath($Mission)
-$info.Environment['PLURI_BOT_ASSEMBLE_OUTPUT'] = [IO.Path]::GetFullPath($Output)
+$info.Environment['PLURI_BOT_ASSEMBLE_ENGINE'] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Engine)
+$info.Environment['PLURI_BOT_ASSEMBLE_MISSION'] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Mission)
+$info.Environment['PLURI_BOT_ASSEMBLE_OUTPUT'] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardInput = $true

@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 # published. publication.json records the readback as pass, fail (a file is missing or differs from the record) or
 # unanswered (the download or a local file operation failed before the comparison ended), and an unanswered readback keeps a passing readback recorded earlier for the same hashes, or a failing readback recorded earlier for the tag
 # with the hashes it found, so it never erases the evidence of an earlier readback.
+$RecordsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RecordsRoot)
 $repository = 'astenlund/Pluri-Bot'
 $assets = @('engine.cmd', 'engine.cmd.sha256', 'Pluri-Bot.cmd', 'Pluri-Bot.cmd.sha256')
 $patterns = $assets | ForEach-Object { '--pattern', $_ }

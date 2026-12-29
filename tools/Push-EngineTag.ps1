@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 # when the test job checked the candidate. The push moves the branch too, so that GitHub itself refuses all of it when the branch or main
 # moves after that check. A rerun after the push finds the tag, checks that it marks this candidate's record and goes on from it. The
 # checkout then stands at the tagged commit, which the later steps build.
+$BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 . (Join-Path $PSScriptRoot 'Release-Candidate.ps1')
 $tag = Get-CandidateTag $Branch
 $relative = 'records/releases/' + $tag + '.json'

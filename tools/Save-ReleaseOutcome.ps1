@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 # answer leaves the recorded one as it is, so a failed download never erases an earlier readback. When main moves during the push, it
 # starts over on the new main, because only this record changes. It ends on the commit that it started from, because a later step of
 # the workflow must run the approved candidate's code and not the code of a newer main.
+$RecordsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RecordsRoot)
 . (Join-Path $PSScriptRoot 'Release-Candidate.ps1')
 if ($Tag -cnotmatch '\Av[1-9][0-9]{0,8}\z') { throw "Not an engine release tag: $Tag" }
 $relative = 'records/releases/' + $Tag + '.json'

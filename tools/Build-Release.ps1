@@ -23,7 +23,7 @@ if ($ReleaseCandidate.Length -gt 0) {
     if ($candidate -cne $commit -or -not $sourceClean) { throw "A release build needs a clean tree at the release-candidate commit $candidate; HEAD is $commit and the sources are $(if ($sourceClean) { 'clean' } else { 'dirty' })." }
     $kind = 'release'
 }
-$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $engine = Join-Path $OutputDirectory 'engine.cmd'
 # The base carries the file name its mission declares, the name the engine runs it under.

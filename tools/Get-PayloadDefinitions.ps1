@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 # Returns the payload text that defines the package's functions and constants, for dot-sourcing by release scripts and tests:
 # everything from the payload begin marker to the start of the run-time state section.
+$Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 $text = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true))
 $begin = '### === POWERSHELL_PAYLOAD_' + 'BEGIN ==='
 $start = $text.IndexOf($begin, [StringComparison]::Ordinal) + $begin.Length
