@@ -21,7 +21,7 @@ The accepted design also planned a probe of the approval modes, a probe of the m
 - After a pass, they became due again only when the engine code changed, so they did not notice a new version of a host that broke something.
 - The comparison existed mainly to avoid repeating the manual probes. The account probe is quick enough to run before every candidate.
 
-With them went the only release step that showed that the real hosts accept the engine's launch arguments and can complete a merge. The suite covers that code only with stub hosts. Therefore, whoever adds or alters a launch argument starts the real program with it while building the change, as the release procedure in `AGENTS.md` says.
+With them went the only release step that showed that the real hosts accept the engine's launch arguments and can complete a merge. The suite covers that code only with stub hosts. Therefore, whoever adds, alters or removes a launch argument starts the real program with the changed set of arguments while building the change, as the release procedure in `AGENTS.md` says.
 
 DLSS5-Bot keeps its copies of the probes and of `Compare-LaunchFunctions.ps1` until it switches to the shared tools or decides otherwise.
 
