@@ -57,14 +57,6 @@ The release job must go on only when the results together show a pass of the who
 
 Update the release procedure in `AGENTS.md`, which says that the suite runs on one hosted runner, in the same change. The decision "One hosted runner is enough" in [the record of the release workflow](features/release-workflow.md) then needs a note that this work replaced it. This work changes no engine bytes, so it needs no new engine version.
 
-## Tool parameters
-
-### Resolve relative paths against the current PowerShell folder
-
-Several tools under `tools/` pass a path parameter to .NET, through `[IO.Path]::GetFullPath` or a method of `[IO.File]`. .NET resolves a relative path against the current folder of the process, and that folder does not change when somebody changes folders in an open PowerShell window. When somebody then runs a tool in that window with a relative path, the tool can fail to find the file, or it can read or write a file of the same name in another folder. The release procedure is not affected, because it gives these tools no relative path in such a window. A code reading on 2026-12-29 found the pattern in `Build-Release.ps1`, `Compare-EngineAssembly.ps1`, `Get-PayloadDefinitions.ps1`, `Invoke-EngineAssembly.ps1`, `Invoke-PrivacySweep.ps1`, `Join-Engine.ps1`, `New-EngineDraft.ps1` and `Wait-CandidateTests.ps1`. Check the path parameters of the other tools as well.
-
-Let each tool resolve its path parameters once at its start, before it uses them, with `$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath`, as `Invoke-SuiteOffscreen.ps1` and `Probe-AccountCheck.ps1` do. That method also accepts a path that does not exist yet, such as an output file. Add a case to the suite that changes the PowerShell folder without changing the folder of the process and then runs a tool with a relative path. This work changes no engine bytes, so it needs no new engine version. A reviewer found the problem in probe tools that have since been removed or repaired, and the user decided on 2026-12-29 to track it for all the tools together.
-
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.

@@ -1,13 +1,12 @@
 # Shared release tools
 
-Pluri-Bot would hold the release tools and a GitHub Actions workflow that every mission repository uses, and each mission repository would only call them. The purpose is to make a new mission simple to create and to maintain. The user agreed to this direction on 2026-12-27 and accepted a design for it in DLSS5-Bot, [Shared release design](https://github.com/astenlund/DLSS5-Bot/blob/5663220e7f5d42143a4cad86c8d3d93849c5bd1b/.claude/specs/2026-12-27-shared-release-design.md). DLSS5-Bot has put its own release workflow on hold until Pluri-Bot has built its part. The user approved the scope of the second slice on 2026-12-29.
+Pluri-Bot holds release tools and a GitHub Actions workflow for mission repositories, and a mission repository only calls them. No mission repository uses them yet, and DLSS5-Bot switches to them in its own project. The purpose is to make a new mission simple to create and to maintain. The user agreed to this direction on 2026-12-27 and accepted a design for it in DLSS5-Bot, [Shared release design](https://github.com/astenlund/DLSS5-Bot/blob/5663220e7f5d42143a4cad86c8d3d93849c5bd1b/.claude/specs/2026-12-27-shared-release-design.md). DLSS5-Bot put its own release workflow on hold until Pluri-Bot had built its part.
 
-The feature has two slices:
+The feature has three slices:
 
 1. **Engine probes.** Pluri-Bot's engine release checks the engine against the real Claude Code with a live probe of the account check. This slice is built.
-2. **Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow.
-
-The design needs both slices before DLSS5-Bot can replace its own tools. The probes come first because they are the smaller part, and because the backlog makes every later slice wait for the first one.
+2. **Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow. This slice is built.
+3. **Trial release.** The shared workflow releases a small mission in a temporary repository on GitHub. This slice is not done.
 
 ## Engine probes
 
@@ -29,13 +28,27 @@ DLSS5-Bot keeps its copies of the probes and of `Compare-LaunchFunctions.ps1` un
 
 - A mission repository calls Pluri-Bot's workflow at a full commit hash. The workflow has the jobs that Pluri-Bot's own release workflow has: settings, test and release.
 - A short script in the mission repository fetches Pluri-Bot at the same commit and runs one of its tools. The author's computer and GitHub therefore use the same version of every tool.
-- Pluri-Bot provides the package build, the update of the engine pin, the test harness with its off-screen runner, the privacy sweep, the checks of a package, the interop cases, the live check and the tool for the GitHub settings. In the interop cases, the latest release updates itself to the candidate.
+- Pluri-Bot provides the package build, the update of the engine pin, the test harness with its off-screen runner, the privacy sweep, the checks of a package, the interop cases, the live check and the tool for the GitHub settings. In the interop cases, the latest release updates itself to the candidate. When the updater of that release is broken, the workflow file of the mission repository can name an older release for these cases.
 - Mission repositories write no release records. Pluri-Bot keeps its own, because the update of an engine pin depends on them.
 - Pluri-Bot's suite covers the shared tools with a mission other than `dlss5` wherever the engine allows it.
 
 The design says which checks of a mission release stay, which are dropped and how a failed run is handled.
 
-When this slice is built, a mission other than `dlss5` will be able to build and test with these tools, but it will not pass the live check or the interop cases before the slice "Updates for published bundles" of [Multi-mission packages](multi-mission-packages.md) is delivered. Until then, the engine names `astenlund/DLSS5-Bot` as its only release repository, and that slice lets a package name its own. DLSS5-Bot does not need that change.
+A mission other than `dlss5` can build and test with these tools, but it cannot pass the live check or the interop cases before the slice "Updates for published bundles" of [Multi-mission packages](multi-mission-packages.md) is delivered. Until then, the engine names `astenlund/DLSS5-Bot` as its only release repository, and that slice lets a package name its own. DLSS5-Bot does not need that change.
+
+### What was built
+
+This slice was built on 2026-12-29. [Mission repositories](../../docs/mission-repositories.md) describes what a mission repository holds, how its release runs and how to go on from a failed run. The layout in `AGENTS.md` names the files.
+
+These points go beyond the design or settle what it left open:
+
+- The live check runs the published package as the shared copy of a scratch store, because the engine makes that check only from there. So the check needs no installed copy and never touches the store of the computer. It has not run on a hosted runner yet.
+- An interop case accepts either behavior for a copy whose release the computer has not recorded, because the engine of the earlier release decides. That engine may take the candidate whole, or it may keep the mission of the copy.
+- The interop cases do not require the copy to start again, because it does so only when the engine changed.
+- The tag step checks right before its push that the branch still names the tested commit. Git sends no update for a branch that does not change, so GitHub does not check it again at the instant of the push. A newer candidate that arrives in that instant needs a higher version, like one that arrives after the push.
+- The script in a mission repository reads the Pluri-Bot commit from the workflow file, so the commit is written in one place.
+
+Before the review, the live check, the pin tool and the package checks read the real releases on GitHub, and nothing wrote to GitHub. The live check passed on the published release v3-1 of DLSS5-Bot. In a scratch clone of DLSS5-Bot, the pin tool downloaded and pinned engine v5, the build tool built a package from that engine, and the package checks accepted it. In a run of the interop cases, the release v3-1 updated itself to that build. It got the build through recorded responses instead of from GitHub.
 
 ### Scope
 
@@ -47,16 +60,20 @@ The user approved this scope on 2026-12-29:
 - The slice includes the quick win "Resolve relative paths against the current PowerShell folder", because a mission repository calls the tools from another folder.
 - The slice changes no engine bytes, so it needs no new engine version.
 - DLSS5-Bot switches to the shared tools in its own project.
-- After the build, a trial release in the temporary repository `astenlund/release-trial` tests the whole workflow up to the publication. It needs a pushed Pluri-Bot commit, a deploy key and the user's approval, so it needs a separate go-ahead. Its live check cannot pass, because the engine reads only the releases of DLSS5-Bot.
+- After the build, the slice "Trial release" follows with a separate go-ahead.
 
 ### What the trial of 2026-12-29 showed
 
 The trial used `astenlund/release-trial`, a temporary public repository. Its workflow ran for the branches `r/v*`, put every run in one concurrency group with `cancel-in-progress: false`, and called a second workflow in the same repository. The jobs ran on `windows-latest`.
 
 - A run that waited for an approval held back the next run in the group, which stayed pending. When the first run was cancelled, the next one started. The design relies on this.
-- GitHub kept only one pending run in the group. A third run cancelled the second one, which had not started. A candidate that waits behind an open approval is therefore lost when another candidate is pushed, also when the two name different versions.
+- GitHub kept only one pending run in the group. A third run cancelled the second one, which had not started. A candidate that waits behind an open approval is therefore lost when another candidate is pushed, also when the two name different versions. The template therefore sets `queue: max`, with which GitHub keeps up to 100 pending runs according to its documentation. The trial did not test that setting.
 - After a rerun of the failed jobs, the second attempt listed the test job that had passed in the first attempt with its earlier result. The rerun asked for the approval again. The rerun also waited in the concurrency group.
 
 The trial did not call a workflow in another repository from a Windows runner, and nobody approved a run in it.
+
+## Trial release
+
+A trial release in the temporary repository `astenlund/release-trial` tests the workflow until the release is public there: the call from another repository, the queue of waiting runs, the deploy key behind the approval, the atomic push, the draft and the publication. It needs a pushed Pluri-Bot commit, a deploy key and the user's approval, so it needs a separate go-ahead. Its live check cannot pass, because the engine reads only the releases of DLSS5-Bot. The user can delete the repository after the trial.
 
 DLSS5-Bot suggested this feature in the inbox report `2026-12-27-dlss5-bot-shared-release-tools.md`. On 2026-12-28, the user decided to track it as an active feature.
