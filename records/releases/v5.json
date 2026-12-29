@@ -4,9 +4,12 @@
   "engine_version": 5,
   "engine_sha256": "b5430ef80fed99d984b6e63d92caa3f65f1d4645b2e43246db383ad94f58533d",
   "base_sha256": "66dfb4b56f9e5073dc95ec469c4a47462edb6eb46b18c426c224eb03500eb561",
-  "commit": null,
+  "commit": "d1d1214b77c6aaaf82993815b42810f8cf1b6016",
   "outcomes": {
-    "review": "pass"
+    "review": "pass",
+    "workflow": "pass",
+    "publication": "pass",
+    "readback": "pass"
   },
   "superseded": null
 }
