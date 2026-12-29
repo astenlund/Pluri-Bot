@@ -4,7 +4,8 @@ Set-StrictMode -Version Latest
 # Dot-sourced by the tools that a release workflow runs on a candidate branch. The script that dot-sources it sets no repository path of
 # its own: every Git command runs in one repository, whose origin is the remote it reads and pushes to. That is the mission repository at
 # -CandidateRoot, or the repository that holds this folder when -CandidateRoot is empty.
-if ($CandidateRoot.Length -eq 0) { $CandidateRoot = Join-Path $PSScriptRoot '..' }
+$candidateRootNamed = $CandidateRoot.Length -gt 0
+if (-not $candidateRootNamed) { $CandidateRoot = Join-Path $PSScriptRoot '..' }
 $script:CandidateRepository = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CandidateRoot)
 
 function Invoke-CandidateGit {
@@ -15,6 +16,12 @@ function Invoke-CandidateGit {
     if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) { throw "git $($Arguments -join ' ') failed: $($output -join ' ')" }
 
     return ,$output
+}
+
+if ($candidateRootNamed) {
+    # Git takes the repository around a folder that has no complete one of its own, and then names the folder's path inside that repository.
+    $prefix = Invoke-CandidateGit @('rev-parse', '--show-prefix') -AllowFailure
+    if ($LASTEXITCODE -ne 0 -or "$prefix".Length -gt 0) { throw "$script:CandidateRepository is not the root of a Git repository." }
 }
 
 function Get-CandidateTag {

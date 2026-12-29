@@ -14,6 +14,10 @@ From v5, both files need PowerShell 7.4 or later. Engines up to v4 need PowerShe
 
 The imported legacy v67 engine is released here as `legacy-v67`. The engine's new version line starts at v1, in which the engine file assembles packages itself. Each release of the new line is tagged `v<engine>`, and `records/releases/` holds its record. See `AGENTS.md` for the layout and the working rules, and `docs/repository-home/` for the design of this repository's creation.
 
+## Mission repositories
+
+A project that releases a mission of its own keeps the mission in its own repository and uses this repository's tools and release workflow. [docs/mission-repositories.md](docs/mission-repositories.md) describes what such a repository holds and how it releases.
+
 ## Downstream projects
 
 These projects vendor the engine. Each one adopts a published engine release when it next ships a release of its own. A new downstream project may take the Foo-Bot form.

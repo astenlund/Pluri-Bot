@@ -1,0 +1,150 @@
+name: Mission release
+
+# The release of a mission, which a mission repository calls at a full commit hash of Pluri-Bot. tools/mission-template/release.yml is the
+# calling file, and docs/mission-repositories.md describes the whole release. The jobs run in the calling repository, whose environment
+# release holds the approval and the deploy key. The tools come from the commit of this file. The calling file keeps the runs of one
+# repository from overlapping.
+on:
+  workflow_call:
+    inputs:
+      interop_release:
+        description: The published release that the interop cases update, instead of the latest one.
+        type: string
+        default: ''
+    secrets:
+      RELEASE_DEPLOY_KEY:
+        description: The private half of the deploy key, a secret of the environment release.
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  # GitHub gives a job the secrets of its environment when the job starts. Without the approval rule, the release job would start unapproved
+  # and get the deploy key, so the other jobs start only after this check.
+  settings:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: pluri-bot
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: mission
+          persist-credentials: false
+      - name: Check that the approval and the tag rules are in force
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./pluri-bot/tools/Test-ReleaseSettings.ps1 -Root mission
+
+  test:
+    needs: settings
+    runs-on: windows-latest
+    # Test-CandidateSuite.ps1 ends the suite after 120 minutes.
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: pluri-bot
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: mission
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the candidate can be released
+        shell: pwsh
+        run: ./pluri-bot/tools/Test-MissionCandidate.ps1 -Root mission -Branch $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA
+      - name: Build the package
+        shell: pwsh
+        run: ./pluri-bot/tools/Build-MissionPackage.ps1 -Root mission
+      - name: Check the package and fetch the earlier release
+        shell: pwsh
+        env:
+          INTEROP_RELEASE: ${{ inputs.interop_release }}
+        run: ./pluri-bot/tools/Test-MissionPackage.ps1 -Root mission -Tag $env:GITHUB_REF_NAME.Substring(2) -OutputDirectory "$env:RUNNER_TEMP/release" -InteropRelease "$env:INTEROP_RELEASE"
+      - name: Run the mission's cases and the interop cases off screen
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem "$env:RUNNER_TEMP/release/tested/*.cmd"
+          $previous = Get-ChildItem "$env:RUNNER_TEMP/release/interop/*.cmd" -ErrorAction Ignore
+          ./pluri-bot/tools/Test-CandidateSuite.ps1 -Root mission -Commit $env:GITHUB_SHA -Package $package.FullName -Previous "$previous" -OutputPath "$env:RUNNER_TEMP/suite-output.txt"
+      - name: Upload the suite output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: suite-output-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/suite-output.txt
+          if-no-files-found: ignore
+      # The release job publishes only the package of this artifact, so the job uploads it only after every test has passed.
+      - name: Keep the tested package
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/tested
+          if-no-files-found: error
+
+  # This job does not need the test job, because GitHub would then ask for the approval only after the tests. It waits for them itself.
+  release:
+    needs: settings
+    runs-on: windows-latest
+    # Wait-MissionTests.ps1 waits for up to 180 minutes.
+    timeout-minutes: 240
+    # The environment holds the deploy key and names the owner of the calling repository as its required reviewer, so nothing below can
+    # start before the approval.
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: pluri-bot
+          persist-credentials: false
+      # Without the key, the checkout of the mission would keep the job's own token, and the push would use that instead.
+      - name: Refuse to go on without the deploy key
+        shell: pwsh
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: if ([string]::IsNullOrWhiteSpace($env:DEPLOY_KEY)) { throw 'The environment release holds no secret RELEASE_DEPLOY_KEY, or the calling workflow does not pass it. Run Set-ReleaseSettings.ps1 first.' }
+      - name: Wait until the tests have passed and fetch the tested package
+        shell: pwsh
+        run: ./pluri-bot/tools/Wait-MissionTests.ps1 -Repository $env:GITHUB_REPOSITORY -Run $env:GITHUB_RUN_ID -Attempt $env:GITHUB_RUN_ATTEMPT -Commit $env:GITHUB_SHA -OutputDirectory "$env:RUNNER_TEMP/tested"
+      # The deploy key stays in the checkout's Git configuration, so it makes the pushes below. It comes only after the wait, so no key lies
+      # on the disk while the tests run.
+      - uses: actions/checkout@v7
+        with:
+          path: mission
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      - name: Check again that the approval and the tag rules are in force
+        shell: pwsh
+        run: ./pluri-bot/tools/Test-ReleaseSettings.ps1 -Root mission
+      - name: Push the tested commit to main and as the tag
+        shell: pwsh
+        run: ./pluri-bot/tools/Push-MissionTag.ps1 -Root mission -Branch $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA -Tested "$env:RUNNER_TEMP/tested"
+      - name: Publish the tested package
+        shell: pwsh
+        run: ./pluri-bot/tools/Publish-MissionRelease.ps1 -Root mission -Tag $env:GITHUB_REF_NAME.Substring(2) -Tested "$env:RUNNER_TEMP/tested"
+      - name: Check that copies find the release
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem "$env:RUNNER_TEMP/tested/*.cmd"
+          ./pluri-bot/tools/Invoke-LiveCheck.ps1 -Root mission -Tag $env:GITHUB_REF_NAME.Substring(2) -Package $package.FullName
+      - name: Delete the candidate branch
+        shell: pwsh
+        run: ./pluri-bot/tools/Remove-ReleaseCandidate.ps1 -Root mission -Branch $env:GITHUB_REF_NAME

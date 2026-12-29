@@ -17,6 +17,8 @@ $ErrorActionPreference = 'Stop'
 # version whose publication no release record shows, and that notice never changes the exit code.
 $Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
 $TermsPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TermsPath)
+# This refuses a folder that is not the root of a Git repository, because Git would sweep the repository around it.
+. (Join-Path $PSScriptRoot 'Release-Candidate.ps1') -CandidateRoot $Root
 if ($Revision.Length -gt 0 -and $Range.Length -gt 0) { throw 'Give -Revision or -Range, not both.' }
 if (-not (Test-Path -LiteralPath $TermsPath -PathType Leaf)) { throw "The sweep terms are missing: $TermsPath. The sweep cannot run without them." }
 $lines = @([IO.File]::ReadAllLines($TermsPath) | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 -and -not $_.StartsWith('#', [StringComparison]::Ordinal) })

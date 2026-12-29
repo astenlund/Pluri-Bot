@@ -44,8 +44,9 @@ function New-PluriBotReleaseListingAnswer {
     param([Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Releases)
 
     # The stub's answer to `gh api --paginate --slurp` over the release listing: one page holding the releases, each {tag, draft, assets}.
-    # With an array as its input object, -AsArray wraps the page in the outer array of pages.
-    $page = @($Releases | ForEach-Object { [ordered]@{ tag_name = $_.tag; draft = $_.draft; assets = @($_.assets | ForEach-Object { [ordered]@{ name = $_ } }) } })
+    # An asset is a name, or {id, name, state} for one whose upload GitHub cut off. With an array as its input object, -AsArray wraps the
+    # page in the outer array of pages.
+    $page = @($Releases | ForEach-Object { [ordered]@{ tag_name = $_.tag; draft = $_.draft; assets = @($_.assets | ForEach-Object { if ($_ -is [string]) { [ordered]@{ id = 1; name = $_; state = 'uploaded' } } else { $_ } }) } })
 
     return ConvertTo-Json -InputObject $page -Depth 5 -Compress -AsArray
 }

@@ -45,20 +45,31 @@ function Receive-CandidateTests {
     }
     if ($test[0].conclusion -cne 'success') { throw "The test job ended with '$($test[0].conclusion)', so this job stopped before its tag step." }
 
-    # Each attempt that runs the tests again uploads its own result, and the newest is the one of the test job above.
+    # Each attempt that runs the tests again uploads its own result. The one of the test job above was created after that job started, and
+    # an earlier attempt's was created before. The job's own ID and attempt number cannot tell them apart, because GitHub gives a job that
+    # the attempt did not run again new ones; only its times stay. The job uploads its result before it ends, so a list without the result
+    # gets only a few minutes, and none when an earlier list held it: GitHub no longer lists a result that has expired, and waiting does not
+    # bring it back.
+    $unlisted = [Diagnostics.Stopwatch]::new()
+    $seen = $false
     while ($true) {
+        $reason = 'The result of the test job was not listed'
         $answer = & $read '/artifacts?per_page=100'
-        $newest = if ($null -ne $answer) { $answer.artifacts | Where-Object { $_.name -cmatch '\Atested-candidate-[1-9][0-9]*\z' } | Sort-Object { [int]($_.name -creplace '\D') } | Select-Object -Last 1 }
-        if ($null -ne $newest) { break }
-        & $wait 'The result of the test job was not listed'
-    }
-    while ($true) {
-        $null = New-Item -ItemType Directory -Force $Folder
-        $null = & gh run download $Run --repo $Repository --name $newest.name --dir $Folder
-        if ($LASTEXITCODE -eq 0) { break }
-        # gh refuses to replace a file that a download cut short has left.
-        Remove-Item -LiteralPath $Folder -Recurse -Force
-        & $wait 'The result of the test job could not be downloaded'
+        $newest = if ($null -ne $answer) { $answer.artifacts | Where-Object { $_.name -cmatch '\Atested-candidate-[1-9][0-9]*\z' -and $_.created_at -ge $test[0].started_at } | Sort-Object { [int]($_.name -creplace '\D') } | Select-Object -Last 1 }
+        if ($null -ne $newest) {
+            $seen = $true
+            $null = New-Item -ItemType Directory -Force $Folder
+            $null = & gh run download $Run --repo $Repository --name $newest.name --dir $Folder
+            if ($LASTEXITCODE -eq 0) { break }
+            # gh refuses to replace a file that a download cut short has left.
+            Remove-Item -LiteralPath $Folder -Recurse -Force
+            $reason = 'The result of the test job could not be downloaded'
+        }
+        elseif ($null -ne $answer) {
+            $unlisted.Start()
+            if ($seen -or $unlisted.Elapsed.TotalMinutes -ge [Math]::Min(10, $Minutes)) { throw 'GitHub lists no result of the test job, so this job stopped. When the result has expired or was deleted, a rerun of only the failed jobs creates no new one; the release procedure says how to go on.' }
+        }
+        & $wait $reason
     }
     $tested = Get-Content -LiteralPath (Join-Path $Folder 'tested.json') -Raw | ConvertFrom-Json -DateKind String
     if ($tested.commit -cne $Commit) { throw "The test job tested $($tested.commit), not the candidate $Commit, so this job stopped before its tag step." }

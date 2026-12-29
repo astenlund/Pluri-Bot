@@ -16,8 +16,8 @@ function Save-ReleaseDraft {
 
     # Creates the tag's release as a draft that holds the named files of the folder, or completes the draft that an earlier run left. Returns
     # the state that it found or made (created, draft or published), the names of the files that it uploaded to an existing draft and the
-    # names of the files that the release held before. It publishes nothing and replaces nothing, and it compares no file: that is the work
-    # of Assert-ReleaseFiles.
+    # names of the files that the release held before. It publishes nothing, replaces only a file whose upload GitHub cut off, and compares
+    # no file: that is the work of Assert-ReleaseFiles.
     $listing = Read-PluriBotReleaseListing -Repository $Repository
     if ($null -eq $listing) { throw "The releases of $Repository could not be listed, so whether $Tag already has a draft is unknown; nothing was created. Run the workflow again." }
     $existing = @($listing | Where-Object { $_.tag -ceq $Tag })
@@ -35,7 +35,12 @@ function Save-ReleaseDraft {
         return [pscustomobject]@{ State = 'published'; Uploaded = @(); Assets = $existing[0].assets }
     }
     $uploaded = @(foreach ($name in $Names) {
-        if ($name -cin $existing[0].assets) { continue }
+        if ($existing[0].unfinished.ContainsKey($name)) {
+            # GitHub refuses an upload under a name that an unfinished asset still holds.
+            $null = & gh api --method DELETE ('repos/' + $Repository + '/releases/assets/' + $existing[0].unfinished[$name])
+            if ($LASTEXITCODE -ne 0) { throw "The unfinished $name in the draft $Tag could not be deleted. Run the release again." }
+        }
+        elseif ($name -cin $existing[0].assets) { continue }
         # Without --clobber, gh refuses to replace an asset that an overlapping run uploaded meanwhile, so this run stops, and a rerun finds
         # the asset in the listing and leaves the decision to the comparison.
         & gh release upload $Tag (Join-Path $Directory $name) --repo $Repository | Out-Host

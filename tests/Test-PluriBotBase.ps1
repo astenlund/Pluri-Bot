@@ -1066,13 +1066,17 @@ try {
         $uploads = @(& $writes $completed)
         Assert-PluriBotTrue ($completed.ExitCode -eq 0 -and $completed.Text.Contains("uploaded Pluri-Bot.cmd.sha256 to the draft $tag") -and $completed.Text.Contains("the draft $tag holds this build")) "The rerun did not complete the draft: $($completed.Text)"
         Assert-PluriBotTrue ($uploads.Count -eq 1 -and $uploads[0].StartsWith("release upload $tag ", [StringComparison]::Ordinal) -and $uploads[0].Contains('Pluri-Bot.cmd.sha256 --repo ') -and -not $uploads[0].Contains('--clobber')) "The rerun did not upload the missing checksum alone: $($uploads -join ' | ')"
+        # GitHub lists an upload that it cut off in the state starter, and the rerun replaces that file alone.
+        $starter = & $run (@((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = @($names[0..2]) + [ordered]@{ id = 77; name = $names[3]; state = 'starter' } })), @{ match = '^api --method DELETE ' }) + $succeed)
+        $repaired = @($starter.Calls | Where-Object { $_ -cmatch '^(api --method DELETE|release upload) ' })
+        Assert-PluriBotTrue ($starter.ExitCode -eq 0 -and $repaired.Count -eq 2 -and $repaired[0] -ceq 'api --method DELETE repos/astenlund/Pluri-Bot/releases/assets/77' -and $repaired[1].Contains('Pluri-Bot.cmd.sha256 --repo ')) "The rerun did not replace the unfinished upload alone: $($starter.Calls -join ' | ') $($starter.Text)"
         # A draft holding another base stops with the advice to remove it.
         $foreignFiles = @{}
         foreach ($name in $names) { $foreignFiles[$name] = $built[$name] }
         $foreignFiles['Pluri-Bot.cmd'] = $other
         $foreign = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; files = $foreignFiles })
         Assert-PluriBotTrue ($foreign.ExitCode -ne 0 -and $foreign.Text.Contains("The draft $tag holds another Pluri-Bot.cmd than this build; remove the draft")) "The rerun did not stop over another base: $($foreign.Text)"
-        # An upload that GitHub cut off leaves a file in the listing that cannot be downloaded.
+        # The listing names every file as complete, but the files cannot be downloaded.
         $cut = & $run @((& $listed @([pscustomobject]@{ tag = $tag; draft = $true; assets = $names })), @{ match = '^release download '; exit = 1 })
         Assert-PluriBotTrue ($cut.ExitCode -ne 0 -and $cut.Text.Contains('an upload may have been cut off: remove the draft') -and @(& $writes $cut).Count -eq 0) "The rerun did not say how to go on from a draft whose files cannot be read: $($cut.Text)"
         # Two releases with the tag, or a published one, stop before anything is read or written.
@@ -1532,8 +1536,8 @@ try {
         $commit = 'a' * 40
         $tested = Join-Path $fixture.Root 'tested.json'
         $output = Join-Path $fixture.Root 'step-output.txt'
-        $jobs = { param([string]$Status, $Conclusion, [int]$Times = 0) $rule = @{ match = '^api repos/astenlund/Pluri-Bot/actions/runs/5/attempts/11/jobs[?]per_page=100$'; stdout = (ConvertTo-Json -Compress -Depth 4 @{ jobs = @(@{ name = 'release'; status = 'in_progress'; conclusion = $null }, @{ name = 'test'; status = $Status; conclusion = $Conclusion }) }) }; if ($Times -gt 0) { $rule['times'] = $Times }; $rule }
-        $artifacts = { param([string[]]$Names) @{ match = '^api repos/astenlund/Pluri-Bot/actions/runs/5/artifacts[?]per_page=100$'; stdout = (ConvertTo-Json -Compress -Depth 4 @{ artifacts = @($Names | ForEach-Object { @{ name = $_ } }) }) } }
+        $jobs = { param([string]$Status, $Conclusion, [int]$Times = 0) $rule = @{ match = '^api repos/astenlund/Pluri-Bot/actions/runs/5/attempts/11/jobs[?]per_page=100$'; stdout = (ConvertTo-Json -Compress -Depth 4 @{ jobs = @(@{ name = 'release'; status = 'in_progress'; conclusion = $null }, @{ name = 'test'; status = $Status; conclusion = $Conclusion; started_at = '2026-12-29T10:00:00Z' }) }) }; if ($Times -gt 0) { $rule['times'] = $Times }; $rule }
+        $artifacts = { param([string[]]$Names, [string]$Created = '2026-12-29T10:20:00Z') @{ match = '^api repos/astenlund/Pluri-Bot/actions/runs/5/artifacts[?]per_page=100$'; stdout = (ConvertTo-Json -Compress -Depth 4 @{ artifacts = @($Names | ForEach-Object { @{ name = $_; created_at = $Created } }) }) } }
         # Attempt 11 runs the tests again after the attempts 2 and 10.
         $listed = & $artifacts @('tested-candidate-11', 'suite-output-11', 'tested-candidate-10', 'tested-candidate-2')
         $fetch = { param([int]$From) @{ match = "^run download 5 --repo astenlund/Pluri-Bot --name tested-candidate-$From --dir "; files = @{ 'tested.json' = $tested } } }
@@ -1555,7 +1559,8 @@ try {
         Assert-PluriBotTrue ($passed.ExitCode -eq 0 -and $passed.Text.Contains("The tests of $commit passed.")) "The step did not go on after the tests passed: $($passed.Text)"
         Assert-PluriBotEqual ([string[]]@("main=$('b' * 40)", "engine_sha256=$('c' * 64)", "base_sha256=$('d' * 64)") -join '|') ([IO.File]::ReadAllLines($output) -join '|') 'The step did not hand over the tested build.'
         Assert-PluriBotEqual 3 @($passed.Calls | Where-Object { $_.Contains('/jobs?') }).Count 'The step did not ask again while the tests ran.'
-        # When attempt 11 runs only the release job again, GitHub lists the test job as passed at once, and the newest result is attempt 10's.
+        # When attempt 11 runs only the release job again, GitHub lists the test job as passed at once, with its times in attempt 10, and the
+        # newest result is attempt 10's.
         $again = & $wait @((& $jobs 'completed' 'success'), (& $artifacts @('tested-candidate-2', 'tested-candidate-10')), (& $fetch 10))
         Assert-PluriBotTrue ($again.ExitCode -eq 0 -and $again.Text.Contains("The tests of $commit passed.")) "A rerun of only the release job did not find the earlier tests: $($again.Text)"
         foreach ($conclusion in @('failure', 'cancelled', 'skipped', 'timed_out')) {
@@ -1567,10 +1572,17 @@ try {
                 @(@(@{ match = '/jobs[?]'; stdout = '{"jobs":[]}' }), 'The test job was not seen to end after 0 minutes'),
                 @(@((& $jobs 'completed' 'success'), @{ match = '/artifacts[?]'; exit = 1 }), 'The result of the test job was not listed after 0 minutes'),
                 @(@((& $jobs 'completed' 'success'), $listed, @{ match = '^run download '; exit = 1 }), 'The result of the test job could not be downloaded after 0 minutes'),
-                @(@((& $jobs 'completed' 'success'), (& $artifacts @('suite-output-11'))), 'The result of the test job was not listed after 0 minutes'))) {
+                @(@((& $jobs 'completed' 'success'), (& $artifacts @('suite-output-11'))), 'a rerun of only the failed jobs creates no new one'),
+                # Only the result of an earlier attempt is left, from before the test job started.
+                @(@((& $jobs 'completed' 'success'), (& $artifacts @('tested-candidate-10') '2026-12-29T09:50:00Z'), (& $fetch 10)), 'GitHub lists no result of the test job'))) {
             $stopped = & $wait $row[0] $commit 0
             Assert-PluriBotTrue ($stopped.ExitCode -ne 0 -and $stopped.Text.Contains($row[1]) -and -not (Test-Path -LiteralPath $output)) "The step did not stop with '$($row[1])': $($stopped.Text)"
         }
+        # The result expires between the list and the download, so the next list lacks it.
+        $once = & $artifacts @('tested-candidate-11')
+        $once['times'] = 1
+        $gone = & $wait @((& $jobs 'completed' 'success'), $once, (& $artifacts @('suite-output-11')), @{ match = '^run download '; exit = 1 }) $commit 1
+        Assert-PluriBotTrue ($gone.ExitCode -ne 0 -and $gone.Text.Contains('GitHub lists no result of the test job') -and @($gone.Calls | Where-Object { $_.StartsWith('run download ', [StringComparison]::Ordinal) }).Count -eq 1) "The step went on waiting for a result that was gone: $($gone.Text)"
         $other = & $wait @((& $jobs 'completed' 'success'), $listed, $download) ('e' * 40)
         Assert-PluriBotTrue ($other.ExitCode -ne 0 -and $other.Text.Contains("The test job tested $('e' * 40), not the candidate") -and -not (Test-Path -LiteralPath $output)) "Tests of another commit did not stop the release: $($other.Text)"
     }

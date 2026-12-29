@@ -1,0 +1,30 @@
+name: Release
+
+# A pushed branch r/v<engine>-<mission> is tested and, once the owner of this repository approves it in the environment release on GitHub,
+# released. The work is in Pluri-Bot's workflow. The commit hash below also decides which version of Pluri-Bot's tools tools/Invoke-PluriBot.ps1 runs.
+on:
+  push:
+    branches:
+      - 'r/v[0-9]+-[0-9]+'
+
+permissions:
+  actions: read
+  contents: write
+
+# Releases run one at a time. A run waits while an earlier one waits for its approval. Without queue: max, a third candidate would cancel
+# the waiting run of the second.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  release:
+    # Replace the word COMMIT with the full hash of the Pluri-Bot commit to use.
+    uses: astenlund/Pluri-Bot/.github/workflows/mission-release.yml@COMMIT
+    # Only when the updater of the latest release is broken: the published release that the interop cases update instead. Remove these
+    # lines again after the release that fixes the updater.
+    # with:
+    #   interop_release: v5-1
+    secrets:
+      RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
