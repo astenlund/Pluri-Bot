@@ -1,9 +1,10 @@
-param([switch]$Apply)
+param([switch]$Apply, [string]$Root = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # The author runs this once, before the release workflow's first release: it gives the repository the GitHub settings that the workflow
-# relies on. Without -Apply it changes nothing and prints what it would create. A rerun after a failure goes on where the failure stopped,
+# relies on. -Root names a mission repository, whose origin says which repository on GitHub gets the settings; without it, Pluri-Bot's own
+# gets them. Without -Apply it changes nothing and prints what it would create. A rerun after a failure goes on where the failure stopped,
 # but when only one half of the deploy key was stored, it first asks the author to remove that half.
 # It writes the approval rule of the environment even when the environment exists, because GitHub creates an environment without any rule
 # when a workflow names it. It changes no other setting that exists. With -Apply it ends with Test-ReleaseSettings.ps1, so it succeeds only
@@ -16,7 +17,9 @@ $ErrorActionPreference = 'Stop'
 #  - The ruleset "release tags: protection" has no bypass, so nobody can move or delete such a tag. A bypass applies to every rule of its
 #    ruleset, which is why creation has a ruleset of its own.
 . (Join-Path $PSScriptRoot 'Release-Listing.ps1')
-$repository = 'repos/' + $script:PluriBotReleaseRepository
+. (Join-Path $PSScriptRoot 'Release-Candidate.ps1') -CandidateRoot $Root
+$name = if ($Root.Length -gt 0) { Get-CandidateGitHubRepository } else { $script:EngineReleaseRepository }
+$repository = 'repos/' + $name
 $keyTitle = 'release workflow'
 $secret = 'RELEASE_DEPLOY_KEY'
 
@@ -78,7 +81,7 @@ else {
         & ssh-keygen -q -t ed25519 -N '' -C $keyTitle -f $key
         if ($LASTEXITCODE -ne 0) { throw 'ssh-keygen failed.' }
         # The secret goes first: a secret whose key GitHub does not know opens nothing.
-        Get-Content -LiteralPath $key -Raw | & gh secret set $secret --env release --repo $script:PluriBotReleaseRepository
+        Get-Content -LiteralPath $key -Raw | & gh secret set $secret --env release --repo $name
         if ($LASTEXITCODE -ne 0) { throw "Storing the secret $secret failed." }
         Write-Setting 'the deploy key' 'POST' ($repository + '/keys') ([ordered]@{ title = $keyTitle; key = [IO.File]::ReadAllText($key + '.pub').Trim(); read_only = $false })
     }
@@ -91,5 +94,5 @@ foreach ($ruleset in $rulesets) {
     else { Write-Setting "the ruleset '$($ruleset.name)'" 'POST' ($repository + '/rulesets') $ruleset }
 }
 if (-not $Apply) { 'Nothing was changed. Run this again with -Apply to create these settings.'; exit 0 }
-& (Join-Path $PSScriptRoot 'Test-ReleaseSettings.ps1')
+& (Join-Path $PSScriptRoot 'Test-ReleaseSettings.ps1') -Root $Root
 if ($LASTEXITCODE -ne 0) { throw 'GitHub does not hold every setting yet. Correct each refused setting on the settings pages of the repository, and run this again. If only the bypass is refused, clear "Allow administrators to bypass configured protection rules" in the environment release.' }

@@ -1,8 +1,11 @@
+param([string]$CandidateRoot = '')
 Set-StrictMode -Version Latest
 
-# Dot-sourced by the tools that the release workflow runs on a candidate branch. The script that dot-sources it sets no repository path of
-# its own: every Git command runs in the repository that holds this folder, whose origin is the remote it reads and pushes to.
-$script:CandidateRepository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+# Dot-sourced by the tools that a release workflow runs on a candidate branch. The script that dot-sources it sets no repository path of
+# its own: every Git command runs in one repository, whose origin is the remote it reads and pushes to. That is the mission repository at
+# -CandidateRoot, or the repository that holds this folder when -CandidateRoot is empty.
+if ($CandidateRoot.Length -eq 0) { $CandidateRoot = Join-Path $PSScriptRoot '..' }
+$script:CandidateRepository = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CandidateRoot)
 
 function Invoke-CandidateGit {
     param([Parameter(Mandatory)][string[]]$Arguments, [switch]$AllowFailure)
@@ -15,10 +18,21 @@ function Invoke-CandidateGit {
 }
 
 function Get-CandidateTag {
-    param([Parameter(Mandatory)][string]$Branch)
+    param([Parameter(Mandatory)][string]$Branch, [switch]$Mission)
 
-    $match = [regex]::Match($Branch, '\Ar/(v[1-9][0-9]{0,8})\z')
-    if (-not $match.Success) { throw "Not a release candidate branch: $Branch. The branch of engine version <n> is named r/v<n>." }
+    # An engine release is named by its engine version, and a mission release by its engine version and its mission version.
+    $pattern = if ($Mission) { '\Ar/(v[1-9][0-9]{0,8}-[1-9][0-9]{0,8})\z' } else { '\Ar/(v[1-9][0-9]{0,8})\z' }
+    $match = [regex]::Match($Branch, $pattern)
+    if (-not $match.Success) { throw "Not a release candidate branch: $Branch. $(if ($Mission) { 'The branch of a mission release is named r/v<engine>-<mission>.' } else { 'The branch of engine version <n> is named r/v<n>.' })" }
+
+    return $match.Groups[1].Value
+}
+
+function Get-CandidateGitHubRepository {
+    # The owner and the name of the repository on GitHub, as origin's configured address gives them.
+    $address = "$(Invoke-CandidateGit @('config', '--get', 'remote.origin.url') -AllowFailure)"
+    $match = [regex]::Match($address, '\A(?:https://(?:[^/@]+@)?github[.]com/|git@github[.]com:|ssh://git@github[.]com/)([A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:[.]git)?/?\z')
+    if (-not $match.Success) { throw "The remote origin of $script:CandidateRepository is not a repository on GitHub: '$address'." }
 
     return $match.Groups[1].Value
 }
@@ -43,7 +57,7 @@ function Get-CandidateRemoteRef {
 function Assert-CandidateCurrent {
     param([Parameter(Mandatory)][string]$Branch, [Parameter(Mandatory)][string]$Commit)
 
-    # The release record's commit goes on top of the candidate, and main moves forward to it, so main must not hold anything that the
+    # main moves forward to the candidate, or to an engine release's record on top of it, so main must not hold anything that the
     # candidate lacks.
     $head = Get-CandidateRemoteRef ('refs/heads/' + $Branch)
     if ($head -cne $Commit) { throw "The branch $Branch no longer names the candidate $Commit; it names $(if ($null -eq $head) { 'nothing' } else { $head }). The run of its newest commit is the one to release." }

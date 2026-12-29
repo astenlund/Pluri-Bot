@@ -15,7 +15,8 @@ $ErrorActionPreference = 'Stop'
 # -Root's .privacy-exempt (path, then a tab and the reason) are reported as exempt, for content already public in published form. Any other
 # hit fails the sweep, and so does any read that fails. After the sweep, it prints a notice when the swept commit declares an engine
 # version whose publication no release record shows, and that notice never changes the exit code.
-$Root = [IO.Path]::GetFullPath($Root)
+$Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
+$TermsPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TermsPath)
 if ($Revision.Length -gt 0 -and $Range.Length -gt 0) { throw 'Give -Revision or -Range, not both.' }
 if (-not (Test-Path -LiteralPath $TermsPath -PathType Leaf)) { throw "The sweep terms are missing: $TermsPath. The sweep cannot run without them." }
 $lines = @([IO.File]::ReadAllLines($TermsPath) | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 -and -not $_.StartsWith('#', [StringComparison]::Ordinal) })
@@ -65,12 +66,17 @@ function Test-FixtureAddress([Text.RegularExpressions.Match]$Match, [string]$Tex
 # release record in records/releases shows that version or a later one as published. The swept commit is the end of -Range, which for a
 # push of no new commits is the commit that the pushed ref names, or else -Revision, or else HEAD. A record counts as published only when
 # its outcomes.publication is pass, because a release's record exists from the tagged commit on, before the publication, and gets the
-# publication outcome only after publishing. A commit that the sweep cannot read this from gets a notice that says so.
+# publication outcome only after publishing. A commit that the sweep cannot read this from gets a notice that says so. A commit of a mission
+# repository gets no notice, because it holds the engine only as engine/pin.json names it and publishes none.
 function Get-EnginePublicationNotice {
     $revision = if ($Range.Length -gt 0) { $Range.Substring($Range.LastIndexOf('..') + $(if ($Range.Contains('..')) { 2 } else { 1 })) } else { $Revision }
     if ($revision.Length -eq 0) { $revision = 'HEAD' }
     try {
-        if ((Read-GitText @('ls-tree', '--name-only', $revision, 'engine/wrapper.cmd')).Trim().Length -eq 0) { throw 'it holds no engine/wrapper.cmd.' }
+        $held = (Read-GitText @('ls-tree', '--name-only', $revision, 'engine/wrapper.cmd', 'engine/pin.json')).Split("`n", [StringSplitOptions]::RemoveEmptyEntries)
+        if ('engine/wrapper.cmd' -cnotin $held) {
+            if ('engine/pin.json' -cin $held) { return }
+            throw 'it holds no engine/wrapper.cmd.'
+        }
         $declaration = [regex]::Match((Read-GitText @('show', ($revision + ':engine/wrapper.cmd'))), '(?m)^rem PLURI_BOT_ENGINE_VERSION=([1-9][0-9]{0,8})\r?$')
         if (-not $declaration.Success) { throw 'its engine/wrapper.cmd declares no engine version.' }
         $declared = [int]$declaration.Groups[1].Value

@@ -4,7 +4,9 @@ param(
     # run always starts at least two.
     [int]$Workers = 0,
     # How long the run may take before the suite ends the processes that still run and counts them as failed.
-    [int]$Minutes = 60
+    [int]$Minutes = 60,
+    # Another suite file to deal out to the processes instead of the two suites of this repository.
+    [string]$Cases = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,10 +17,15 @@ $ErrorActionPreference = 'Stop'
 # failed, so a crash or a hang never reads as a pass. A run that a filter restricts ends with PARTIAL RUN PASSED instead of ALL TESTS
 # PASSED, so it never reads as a pass of the whole suite. A run without a failure in which a case declared itself skipped ends with
 # PASSED WITH SKIPPED CASES and names each such case with its reason. The verdict of a failing run names them after its counts. Run
-# this file only through tools/Invoke-SuiteOffscreen.ps1, whose default suite it is.
+# this file only through tools/Invoke-SuiteOffscreen.ps1, whose default suite it is, or for a mission through Test-MissionSuite.ps1.
 if ($Workers -le 0) { $Workers = [int][Math]::Floor([Environment]::ProcessorCount / 2) }
 $baseParts = [Math]::Max(1, [int][Math]::Floor($Workers / 4))
-$partCounts = [ordered]@{ 'Test-PluriBotBase.ps1' = $baseParts; 'Test-PluriBotEngine.ps1' = [Math]::Max(1, $Workers - $baseParts) }
+$partCounts = [ordered]@{}
+if ($Cases.Length -gt 0) { $partCounts[$Cases] = [Math]::Max(1, $Workers) }
+else {
+    $partCounts['Test-PluriBotBase.ps1'] = $baseParts
+    $partCounts['Test-PluriBotEngine.ps1'] = [Math]::Max(1, $Workers - $baseParts)
+}
 
 # The lines of a file that a process left behind by a part may still hold open for writing.
 function Read-PluriBotPartLines {

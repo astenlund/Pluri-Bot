@@ -13,11 +13,12 @@ $ErrorActionPreference = 'Stop'
 # tag's own release is already published: it publishes nothing any more, so neither must keep it from its readback. -RecordPath
 # reads a release record other than records/releases/<tag>.json, as the suite passes a fixture. Prints each refusal and exits 1 when there is any.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 $refusals = [Collections.Generic.List[string]]::new()
 $match = [regex]::Match($Tag, '\Av([1-9][0-9]{0,8})\z')
 if (-not $match.Success) { throw "Not an engine release tag: $Tag" }
 $version = [int]$match.Groups[1].Value
-$path = if ($RecordPath.Length -gt 0) { $RecordPath } else { Join-Path $repository ('records\releases\' + $Tag + '.json') }
+$path = if ($RecordPath.Length -gt 0) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RecordPath) } else { Join-Path $repository ('records\releases\' + $Tag + '.json') }
 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "No release record for $Tag at $path." }
 $record = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false, $true)) | ConvertFrom-Json -DateKind String
 $field = { param($Name, $Source = $record) $property = $Source.PSObject.Properties[$Name]; if ($null -eq $property) { $null } else { $property.Value } }
@@ -58,7 +59,7 @@ if (-not $Offline) {
         if (-not $published -and @($versions | Where-Object { $_ -ge $version }).Count -gt 0) { $refusals.Add("Engine version $version is not higher than every published engine release.") }
         if (-not $published) {
             # The tag's own record never changes, so only the record on main can show that the author has given the version up.
-            $mainText = & gh api ('repos/' + $script:PluriBotReleaseRepository + '/contents/records/releases/' + $Tag + '.json?ref=refs%2Fheads%2Fmain') -H 'Accept: application/vnd.github.raw+json' | Out-String
+            $mainText = & gh api ('repos/' + $script:EngineReleaseRepository + '/contents/records/releases/' + $Tag + '.json?ref=refs%2Fheads%2Fmain') -H 'Accept: application/vnd.github.raw+json' | Out-String
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mainText)) { $refusals.Add("The release record of $Tag on main could not be read, so whether the version has been given up is unknown.") }
             else {
                 # A record without the field counts as not given up.

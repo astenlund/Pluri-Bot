@@ -1,13 +1,16 @@
+param([string]$Root = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Run by the release workflow, first in a job of its own and again before the tag, and by Set-ReleaseSettings.ps1 -Apply: refuses unless
+# Run by a release workflow, first in a job of its own and again before the tag, and by Set-ReleaseSettings.ps1 -Apply: refuses unless
 # GitHub holds the settings that the release procedure relies on. GitHub creates an environment that a workflow names but nobody has set
 # up, and such an environment asks for no approval, so the workflow never takes the settings for granted. A setting that cannot be read
 # refuses. GitHub shows the exceptions of a ruleset only to someone who may edit it, so the workflow checks the rest of each ruleset and
-# Set-ReleaseSettings.ps1, which the author runs, checks the exceptions too.
+# Set-ReleaseSettings.ps1, which the author runs, checks the exceptions too. -Root names a mission repository, whose origin says which
+# repository on GitHub to check; without it, the check is about Pluri-Bot's own.
 . (Join-Path $PSScriptRoot 'Release-Listing.ps1')
-$repository = 'repos/' + $script:PluriBotReleaseRepository
+. (Join-Path $PSScriptRoot 'Release-Candidate.ps1') -CandidateRoot $Root
+$repository = 'repos/' + $(if ($Root.Length -gt 0) { Get-CandidateGitHubRepository } else { $script:EngineReleaseRepository })
 $refusals = [Collections.Generic.List[string]]::new()
 $read = {
     param([string]$Path)
@@ -54,6 +57,6 @@ foreach ($expected in @(@{ Name = 'release tags: creation'; Rules = @('creation'
 }
 
 foreach ($refusal in $refusals) { "REFUSED $refusal" }
-if ($refusals.Count -gt 0) { 'Set up the GitHub settings with tools/Set-ReleaseSettings.ps1 before you push a candidate.'; exit 1 }
+if ($refusals.Count -gt 0) { 'Set up the GitHub settings with Set-ReleaseSettings.ps1 before you push a candidate.'; exit 1 }
 'The approval and the tag rules that a release relies on are in force.'
 if ($unseen) { 'GitHub did not show the exceptions of the tag rules to this account, so this run did not check them.' }
