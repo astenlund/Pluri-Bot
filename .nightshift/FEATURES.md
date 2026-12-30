@@ -215,21 +215,6 @@ Draw every engine screen in place within the console's alternate screen buffer, 
 
 **Requires:** none.
 
-## Releases
-
-### [Shared release tools](features/shared-release-tools.md)
-
-Pluri-Bot holds release tools and a GitHub Actions workflow for mission repositories, so that a new mission is simple to create. Both are built, but the workflow has not run on GitHub yet, and no mission repository uses them yet.
-
-**Slices:**
-
-- ~~**Engine probes.** Pluri-Bot's engine release checks the engine against the real Claude Code with a live probe of the account check.~~ (Shipped; see FEATURES_HISTORY.md.)
-- ~~**Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow.~~ (Shipped; see FEATURES_HISTORY.md.)
-- **Trial release.** The shared workflow releases a small mission in the temporary repository `astenlund/release-trial`. The trial ends with a public release there, and it does not need a passing live check.
-
-**Requires:** none.
-**External:** a pushed Pluri-Bot commit, a deploy key in the trial repository, the user's go-ahead for the trial.
-
 ## (add sections as features emerge)
 
 Nothing captured yet.

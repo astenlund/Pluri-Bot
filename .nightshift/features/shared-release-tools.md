@@ -1,12 +1,12 @@
 # Shared release tools
 
-Pluri-Bot holds release tools and a GitHub Actions workflow for mission repositories, and a mission repository only calls them. No mission repository uses them yet, and DLSS5-Bot switches to them in its own project. The purpose is to make a new mission simple to create and to maintain. The user agreed to this direction on 2026-12-27 and accepted a design for it in DLSS5-Bot, [Shared release design](https://github.com/astenlund/DLSS5-Bot/blob/5663220e7f5d42143a4cad86c8d3d93849c5bd1b/.claude/specs/2026-12-27-shared-release-design.md). DLSS5-Bot put its own release workflow on hold until Pluri-Bot had built its part.
+Pluri-Bot holds release tools and a GitHub Actions workflow for mission repositories, and a mission repository only calls them. Only a temporary repository has used them so far, and DLSS5-Bot switches to them in its own project. The purpose is to make a new mission simple to create and to maintain. The user agreed to this direction on 2026-12-27 and accepted a design for it in DLSS5-Bot, [Shared release design](https://github.com/astenlund/DLSS5-Bot/blob/5663220e7f5d42143a4cad86c8d3d93849c5bd1b/.claude/specs/2026-12-27-shared-release-design.md). DLSS5-Bot put its own release workflow on hold until Pluri-Bot had built its part.
 
 The feature has three slices:
 
 1. **Engine probes.** Pluri-Bot's engine release checks the engine against the real Claude Code with a live probe of the account check. This slice is built.
 2. **Shared tools and workflow.** Mission repositories build, test and release through Pluri-Bot's tools and workflow. This slice is built.
-3. **Trial release.** The shared workflow releases a small mission in a temporary repository on GitHub. This slice is not done.
+3. **Trial release.** The shared workflow releases a small mission in a temporary repository on GitHub. This slice is done.
 
 ## Engine probes
 
@@ -42,7 +42,7 @@ This slice was built on 2026-12-29. [Mission repositories](../../docs/mission-re
 
 These points go beyond the design or settle what it left open:
 
-- The live check runs the published package as the shared copy of a scratch store, because the engine makes that check only from there. So the check needs no installed copy and never touches the store of the computer. It has not run on a hosted runner yet.
+- The live check runs the published package as the shared copy of a scratch store, because the engine makes that check only from there. So the check needs no installed copy and never touches the store of the computer. It has not passed on a hosted runner yet, because the mission of the trial release cannot pass it.
 - An interop case accepts either behavior for a copy whose release the computer has not recorded, because the engine of the earlier release decides. That engine may take the candidate whole, or it may keep the mission of the copy.
 - The interop cases do not require the copy to start again, because it does so only when the engine changed.
 - The tag step checks right before its push that the branch still names the tested commit. Git sends no update for a branch that does not change, so GitHub does not check it again at the instant of the push. A newer candidate that arrives in that instant needs a higher version, like one that arrives after the push.
@@ -67,13 +67,23 @@ The user approved this scope on 2026-12-29:
 The trial used `astenlund/release-trial`, a temporary public repository. Its workflow ran for the branches `r/v*`, put every run in one concurrency group with `cancel-in-progress: false`, and called a second workflow in the same repository. The jobs ran on `windows-latest`.
 
 - A run that waited for an approval held back the next run in the group, which stayed pending. When the first run was cancelled, the next one started. The design relies on this.
-- GitHub kept only one pending run in the group. A third run cancelled the second one, which had not started. A candidate that waits behind an open approval is therefore lost when another candidate is pushed, also when the two name different versions. The template therefore sets `queue: max`, with which GitHub keeps up to 100 pending runs according to its documentation. The trial did not test that setting.
+- GitHub kept only one pending run in the group. A third run cancelled the second one, which had not started. A candidate that waits behind an open approval is therefore lost when another candidate is pushed, also when the two name different versions. The template therefore sets `queue: max`, with which GitHub keeps up to 100 pending runs according to its documentation. This trial did not test that setting, but the trial release did.
 - After a rerun of the failed jobs, the second attempt listed the test job that had passed in the first attempt with its earlier result. The rerun asked for the approval again. The rerun also waited in the concurrency group.
 
-The trial did not call a workflow in another repository from a Windows runner, and nobody approved a run in it.
+This trial did not call a workflow in another repository from a Windows runner, and nobody approved a run in it. The trial release did both.
 
 ## Trial release
 
-A trial release in the temporary repository `astenlund/release-trial` tests the workflow until the release is public there: the call from another repository, the queue of waiting runs, the deploy key behind the approval, the atomic push, the draft and the publication. It needs a pushed Pluri-Bot commit, a deploy key and the user's approval, so it needs a separate go-ahead. Its live check cannot pass, because the engine reads only the releases of DLSS5-Bot. The user can delete the repository after the trial.
+The trial release ran on 2026-12-30 in the temporary repository `astenlund/release-trial`, which called the workflow at Pluri-Bot commit `cfd976c867e6e810639611f81f4e11a4ebd2cc06`. The repository held a copy of the hello-world mission with the ID `trial`, on engine v5. Three candidates, `r/v5-1`, `r/v5-2` and `r/v5-3`, were pushed within a minute. The repository was deleted on the same day, after the trial.
+
+- **Queue.** The first run waited for its approval, and both later runs stayed pending. They then started one after the other, so `queue: max` works.
+- **Release.** After the user had approved the first run, its release job pushed the tested commit to `main` and as the tag `v5-1`, and it published the release. The published package had the SHA-256 of a build on the author's computer.
+- **Live check.** It failed, as expected. Engine v5 runs the check only from a file named `DLSS5-Bot.cmd`, so the package refused at once with its usage text. The tool still asked again for 20 minutes. Since then, it stops at such a refusal. No live check has passed on a hosted runner yet.
+- **Leftover branch.** The failed live check left the branch `r/v5-1` in place, and `tools/Remove-ReleaseCandidate.ps1` deleted it.
+- **Failed tests.** The interop cases of the second candidate failed, because the engine updates only the mission `dlss5`. The user approved the run after its tests had failed, and the release job stopped before the tag.
+- **Rejection.** The user rejected the approval request of the third run while its tests still ran. The release job ended at once, but the run ended only after its tests, and nothing was released.
+- **Settings.** `tools/Set-ReleaseSettings.ps1 -Apply` created the settings. Without `-Apply`, the tool had stopped with an error before that, because the environment `release` existed without a branch policy of its own, and GitHub then answers the question about these policies with "Not Found". Since then, the tool no longer asks that question in such a case.
+
+The trial did not rerun a failed job, and the rulesets were not tested against someone who tries to create, move or delete a release tag.
 
 DLSS5-Bot suggested this feature in the inbox report `2026-12-27-dlss5-bot-shared-release-tools.md`. On 2026-12-28, the user decided to track it as an active feature.
