@@ -457,6 +457,11 @@ Invoke-PluriBotCase 'mission live check asks again until the package finds its o
     & $report 'previous.json' 'other-release' $repository.Tag ('0' * 64)
     $other = & $check 0
     Assert-PluriBotTrue ($other.ExitCode -ne 0 -and $other.Text.Contains("The live check of $($repository.Tag) did not pass") -and $other.Text.Contains('"outcome":"other-release"') -and $other.Text.Contains('0' * 64)) "The live check did not stop over a release with other bytes for that reason: $($other.Text)"
+    # An engine that runs the check only under another file name prints its usage and ends with exit code 2, which no waiting changes.
+    [IO.File]::WriteAllText($package, "@echo off`r`n>>""$folder\refused.txt"" echo 1`r`n>&2 echo Usage: run the canonical Other-Bot.cmd with --internal-live-check and no other argument. Nothing was checked.`r`nexit /b 2`r`n")
+    $refused = & $check 1
+    Assert-PluriBotTrue ($refused.ExitCode -ne 0 -and $refused.Text.Contains('refuses to run the live check') -and $refused.Text.Contains('Usage: run the canonical')) "The live check did not name the refusal of the engine: $($refused.Text)"
+    Assert-PluriBotEqual @([IO.File]::ReadAllLines((Join-Path $folder 'refused.txt'))).Count 1 'The live check asked an engine again that refuses to run it.'
 }
 
 Invoke-PluriBotCase 'mission settings tools work on the repository that its origin names' {

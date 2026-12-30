@@ -13,8 +13,9 @@ $ErrorActionPreference = 'Stop'
 # every copy uses, and must find the release -Tag with its own bytes. The engine runs this check only from the shared copy in its store, so
 # the package runs as the shared copy of a scratch store, and this machine's own store stays untouched. GitHub can still name the previous
 # release for a while, and the reader asks GitHub without a sign-in, whose limit a hosted runner shares with other jobs, so every other
-# answer than a pass is asked again until -Minutes have passed. The engine reads only the releases of its own release repository, so a
-# mission that is not released there cannot pass.
+# answer than a pass is asked again until -Minutes have passed. The exception is an engine that refuses to run the check from this package,
+# because it allows the check only under another file name. The engine reads only the releases of its own release repository, so a mission
+# that is not released there cannot pass.
 . (Join-Path $PSScriptRoot 'Mission-Repository.ps1') -MissionRoot $Root
 $Package = if ($Package.Length -gt 0) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Package) } else { Join-Path $script:CandidateRepository ('build\' + (Read-Mission).PackageFile) }
 $sha256 = Get-FileSha256 $Package
@@ -40,6 +41,8 @@ $ask = {
         $process.WaitForExit()
         $line = @($stdout.Result -split "`r?`n" | Where-Object { $_.StartsWith('{', [StringComparison]::Ordinal) }) | Select-Object -Last 1
         $report = try { $line | ConvertFrom-Json -AsHashtable -DateKind String } catch { $null }
+        # Such an engine prints its usage and ends with this exit code, before it asks GitHub anything.
+        if ($report -isnot [Collections.IDictionary] -and $process.ExitCode -eq 2 -and $stderr.Result.StartsWith('Usage: ', [StringComparison]::Ordinal)) { throw "The engine of this package refuses to run the live check of $Tag, so asking again cannot help: $($stderr.Result.Trim()) The release stays published." }
         if ($report -isnot [Collections.IDictionary]) { return "the package ended with exit code $($process.ExitCode) and without a report: $($stderr.Result.Trim())" }
         if ($process.ExitCode -eq 0 -and $report['outcome'] -ceq 'current' -and $report['tag'] -ceq $Tag -and $report['release_sha256'] -ceq $sha256) { return }
 
