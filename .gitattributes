@@ -1,2 +1,2 @@
-# Every file is stored byte for byte: packages, mission files and scripts carry CRLF line endings that the engine checks.
+# Every file is stored byte for byte: the engine checks the CRLF line endings of packages and of each MISSION.md, and hashes the exact bytes of every mission file.
 * -text
