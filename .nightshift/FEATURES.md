@@ -156,6 +156,12 @@ Evolve DLSS5-ADDER into a general menu-driven bootstrap that packages a shared e
 
 **Requires:** none.
 
+### [Updates for any mission](features/updates-for-any-mission.md)
+
+A published package with one mission other than `dlss5` names its own release repository and updates itself from there. Today the engine reads updates only from DLSS5-Bot and only for the mission `dlss5`, so the release run of any other mission fails.
+
+**Requires:** none.
+
 ### [Multi-mission packages](features/multi-mission-packages.md)
 
 One `.cmd` package carries several missions. It absorbs other packages, keeps the arm state and tests of each mission separate and has a file name of its own. [Render-Bot](features/render-bot.md) builds on this feature.
@@ -163,7 +169,8 @@ One `.cmd` package carries several missions. It absorbs other packages, keeps th
 **Slices:**
 
 - **Several missions, one at a time.** Absorbing other packages, choosing one mission for each launch, and removing or exporting a mission. A package with several missions does not update itself in this slice.
-- **Updates for published bundles.** A published package with several missions updates itself from its own releases while its missions and engine are the ones that its publisher shipped, and otherwise only reports a newer release. The slice also lets a published package with one mission other than `dlss5` update itself from its own release repository.
+- **Updates for published bundles.** A published package with several missions updates itself from its own releases while its missions and engine are the ones that its publisher shipped, and otherwise only reports a newer release.
+  **Requires:** [Multi-mission packages: Several missions, one at a time](features/multi-mission-packages.md), [Updates for any mission](features/updates-for-any-mission.md).
 - **Updates for each mission.** Each mission in a package upgrades on its own from its GitHub releases.
 - **Combined launch.** Several missions run in one session. Each mission gets a research agent, and the controlling agent chooses the way forward and the order of the missions.
 

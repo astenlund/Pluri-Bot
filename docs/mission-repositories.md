@@ -2,7 +2,7 @@
 
 A mission repository holds one mission and releases it as a package on GitHub. Pluri-Bot holds the tools that build, test and release the package, and a GitHub Actions workflow that runs them. The mission repository calls both at one Pluri-Bot commit, so the author's computer and GitHub use the same version of every tool.
 
-An engine reads updates only from the releases of `astenlund/DLSS5-Bot`, and only for the mission `dlss5`. So a repository with another mission can build, test and check its package with these tools, but its release run fails. The run that publishes the first release fails afterwards, at the live check. Once a release is published, the run of every later candidate fails at the interop cases, before it publishes anything. The feature "Multi-mission packages" in `.nightshift/FEATURES.md` tracks the engine change that this needs.
+An engine reads updates only from the releases of `astenlund/DLSS5-Bot`, and only for the mission `dlss5`. So a repository with another mission can build, test and check its package with these tools, but its release run fails. The run that publishes the first release fails afterwards, at the live check. Once a release is published, the run of every later candidate fails at the interop cases, before it publishes anything. The feature "Updates for any mission" in `.nightshift/FEATURES.md` tracks the engine change that this needs.
 
 ## What a mission repository holds
 

@@ -34,7 +34,7 @@ DLSS5-Bot keeps its copies of the probes and of `Compare-LaunchFunctions.ps1` un
 
 The design says which checks of a mission release stay, which are dropped and how a failed run is handled.
 
-A mission other than `dlss5` can build and test with these tools, but it cannot pass the live check or the interop cases before the slice "Updates for published bundles" of [Multi-mission packages](multi-mission-packages.md) is delivered. Until then, the engine names `astenlund/DLSS5-Bot` as its only release repository, and that slice lets a package name its own. DLSS5-Bot does not need that change.
+A mission other than `dlss5` can build and test with these tools, but it cannot pass the live check or the interop cases before the feature [Updates for any mission](updates-for-any-mission.md) is delivered. Until then, the engine names `astenlund/DLSS5-Bot` as its only release repository, and that feature lets a package name its own. DLSS5-Bot does not need that change.
 
 ### What was built
 
