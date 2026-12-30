@@ -59,12 +59,15 @@ $pushKeys = @(Read-Setting ($repository + '/keys?per_page=100') -Pages | ForEach
 $others = @($pushKeys | Where-Object { $_.title -cne $keyTitle })
 if ($others.Count -gt 0 -or $pushKeys.Count -gt 1) { throw "Only one deploy key named '$keyTitle' may push, because every such key could create release tags. These may push now: $(@($pushKeys | ForEach-Object { $_.title }) -join ', '). Remove the others, then run this again. Nothing was changed." }
 $environments = Read-Setting ($repository + '/environments')
-$hasEnvironment = @($environments.environments | Where-Object { $_.name -ceq 'release' }).Count -gt 0
+$environment = @($environments.environments | Where-Object { $_.name -ceq 'release' })
+$hasEnvironment = $environment.Count -gt 0
 # The author both pushes the candidate and approves it, so GitHub must not refuse the approval of one's own run. GitHub's documentation of
 # this request leaves out can_admins_bypass, although its answers hold the field, so the check at the end shows whether GitHub took it.
 $author = Read-Setting 'user'
 Write-Setting 'the approval rule of the environment release' 'PUT' ($repository + '/environments/release') ([ordered]@{ prevent_self_review = $false; can_admins_bypass = $false; reviewers = @(@{ type = 'User'; id = $author.id }); deployment_branch_policy = @{ protected_branches = $false; custom_branch_policies = $true } })
-$policies = if ($hasEnvironment) { @((Read-Setting ($repository + '/environments/release/deployment-branch-policies')).branch_policies) } else { @() }
+# GitHub answers "Not Found" for the policies of an environment that has none of its own. With -Apply, the request above has just allowed them.
+$hasPolicies = $hasEnvironment -and ($Apply -or ($null -ne $environment[0].deployment_branch_policy -and $environment[0].deployment_branch_policy.custom_branch_policies))
+$policies = if ($hasPolicies) { @((Read-Setting ($repository + '/environments/release/deployment-branch-policies')).branch_policies) } else { @() }
 if (@($policies | Where-Object { $_.type -ceq 'branch' -and $_.name -ceq 'r/v*' }).Count -gt 0) { 'the environment accepts r/v* branches' }
 else { Write-Setting 'the branch policy r/v* of the environment' 'POST' ($repository + '/environments/release/deployment-branch-policies') ([ordered]@{ name = 'r/v*'; type = 'branch' }) }
 

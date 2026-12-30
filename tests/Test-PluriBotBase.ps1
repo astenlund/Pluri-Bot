@@ -1505,6 +1505,12 @@ try {
         $preview = & $set
         Assert-PluriBotTrue ($preview.ExitCode -eq 0 -and $preview.Text.Contains('Nothing was changed.')) "The preview failed: $($preview.Text)"
         Assert-PluriBotEqual (& $writes $preview) '' 'The preview changed a setting.'
+        # GitHub answers "Not Found" for the branch policies of an environment that has none of its own, as when a workflow created it.
+        $missing = @{ match = '^api ' + $repository + '/environments/release/deployment-branch-policies$'; exit = 1; stdout = '{"message":"Not Found"}' }
+        foreach ($row in @(@($null, @($missing), $true), @(@{ protected_branches = $true; custom_branch_policies = $false }, @($missing), $true), @(@{ protected_branches = $false; custom_branch_policies = $true }, @(), $false))) {
+            $existing = & $set -Environments @(@{ name = 'release'; deployment_branch_policy = $row[0] }) -First $row[1]
+            Assert-PluriBotTrue ($existing.ExitCode -eq 0 -and $existing.Text.Contains('Nothing was changed.') -and $existing.Text.Contains('WOULD CREATE the branch policy r/v*') -eq $row[2]) "The preview did not describe an environment that exists: $($existing.Text)"
+        }
         $applied = & $set -Apply
         Assert-PluriBotTrue ($applied.ExitCode -eq 0 -and $applied.Text.Contains('are in force')) "The settings tool did not end with a passing check: $($applied.Text)"
         Assert-PluriBotEqual (& $writes $applied) (@($approval, $policy, $secret, $key, $ruleset, $ruleset) -join ' | ') 'The settings tool made other changes than the settings that a release needs.'
