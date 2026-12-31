@@ -29,7 +29,29 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Open
 
-Nothing captured yet.
+### An update can block another launch while the new engine checks the package
+
+Before an update is installed, `Invoke-PluriBotReleaseCheck` runs the new engine once to check the finished package. `Invoke-PluriBotStartupReconciliation` and `Invoke-PluriBotMissionUpdatePass` make that check while they hold the bootstrap lock, which covers the whole computer. Another package that starts at that moment can give up waiting for the lock, and the user must start it again. Nothing is lost. A repair makes the check outside the lock, and then confirms under the lock that the package, the download and the records are still those that it checked. The repair changes the engine, so it needs a new engine version once engine v6 is released. Two reviewers found this while engine v6 was built, and the user decided on 2027-01-01 to track it.
+
+**Requires:** none.
+
+### A newer download ends the offer of a release's mission
+
+A copy of a mission other than `dlss5` with an edited mission gets only the engine of a release, and then offers the release's mission to take or merge. The offer names one exact release, whose mission the engine reads from the download of that mission, and the computer keeps only one such download. If a session downloads a newer release before the user answers, Take and Merge fail, and the user must dismiss the offer. The edit is safe, and the copy's next update makes a new offer. A repair must decide whether the computer keeps the older download or the offer moves to the newer release. The repair changes the engine, so it needs a new engine version once engine v6 is released. A reviewer found this while engine v6 was built, and the user decided on 2027-01-01 to track it.
+
+**Requires:** none.
+
+### A package that is replaced during a restart can take over a task
+
+The engine starts a package again after an update to another engine and after it repairs the line endings of the package, and it hands the task of the launch to the new process. If another program replaces the file just before the new process opens it, the task can run under other mission instructions. Two cases remain. After an update, `Read-PluriBotReexecutionGuard` compares only the engine and the mission ID, so it accepts a package with the same mission ID and another mission text. After a repair, a package on engine v5 does not know the value that names the repaired package, so it takes the task without that check. In both cases, the other package must already be armed, and the computer must trust its engine. Engine v5 has both gaps too. A repair lets the update hand over the key of its package, as the line ending repair does, and hands the task over in a form that engine v5 refuses. The repair changes the engine, so it needs a new engine version once engine v6 is released. Two reviewers found this on 2027-01-01 while engine v6 was built.
+
+**Requires:** none.
+
+### A session does not say that it could not download a release that it found
+
+For a mission other than `dlss5`, a session tells the user why a check for a release ended without an update, but it says nothing when GitHub gave no answer while the session looked for the release or downloaded it. A vendor check without an answer is told. `Invoke-PluriBotBackgroundFetch` decides this by the category of the failure. So it also says nothing when GitHub named a newer release and then failed to deliver one of its files. The copy stays as it is, `last-failure.json` holds the reason, and the next session checks again. A repair decides by whether the check found a release. The repair changes the engine, so it needs a new engine version once engine v6 is released. A reviewer found this on 2027-01-01 while engine v6 was built.
+
+**Requires:** none.
 
 ## History
 

@@ -34,7 +34,7 @@ DLSS5-Bot keeps its copies of the probes and of `Compare-LaunchFunctions.ps1` un
 
 The design says which checks of a mission release stay, which are dropped and how a failed run is handled.
 
-A mission other than `dlss5` can build and test with these tools, but it cannot pass the live check or the interop cases before the feature [Updates for any mission](updates-for-any-mission.md) is delivered. Until then, the engine names `astenlund/DLSS5-Bot` as its only release repository, and that feature lets a package name its own. DLSS5-Bot does not need that change.
+When this slice was built, a mission other than `dlss5` could not pass the live check or the interop cases, because the engine named `astenlund/DLSS5-Bot` as its only release repository. The feature [Updates for any mission](updates-for-any-mission.md) lets a package on engine v6 or later name its own. DLSS5-Bot does not need that change.
 
 ### What was built
 
@@ -42,7 +42,7 @@ This slice was built on 2026-12-29. [Mission repositories](../../docs/mission-re
 
 These points go beyond the design or settle what it left open:
 
-- The live check runs the published package as the shared copy of a scratch store, because the engine makes that check only from there. So the check needs no installed copy and never touches the store of the computer. It has not passed on a hosted runner yet, because the mission of the trial release cannot pass it.
+- The live check runs the published package from a scratch store, because the engine makes that check only from a package that lies directly in its store under its declared name. So the check needs no installed copy and never touches the store of the computer. It has not passed on a hosted runner yet, because the mission of the trial release cannot pass it.
 - An interop case accepts either behavior for a copy whose release the computer has not recorded, because the engine of the earlier release decides. That engine may take the candidate whole, or it may keep the mission of the copy.
 - The interop cases do not require the copy to start again, because it does so only when the engine changed.
 - The tag step checks right before its push that the branch still names the tested commit. Git sends no update for a branch that does not change, so GitHub does not check it again at the instant of the push. A newer candidate that arrives in that instant needs a higher version, like one that arrives after the push.

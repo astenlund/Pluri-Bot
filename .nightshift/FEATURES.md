@@ -114,9 +114,26 @@ A new mission would help users set up NVIDIA Reflex 2 in games. It would live in
 
 A new project, Render-Bot, would ship one multi-mission package for missions that change how a game produces a frame. It would accept missions from any vendor. The first package would include DLSS 5 and Reflex 2. HDR is also in scope. Each mission would keep its own repository and release line, and Render-Bot would build its package from their releases. Each mission that depends on specific hardware would check the machine and fail closed.
 
+### [Switch engine vendor](features/switch-engine-vendor.md)
+
+A user could move a mission on their computer from one engine vendor to another, such as from Pluri-Bot to a fork. Engine v6 locks each mission to the vendor of its first run and offers no way to change that.
+
+### [Updates without the file name rule](features/updates-without-file-name-rule.md)
+
+A release would no longer have to declare the same package file name as the installed copy. An author could then rename a package without ending the updates of the released copies.
+
 ### [Targeted release suite](features/targeted-release-suite.md)
 
 Before an engine release, Pluri-Bot could run a selected part of its release suite and reuse the other results from an earlier release. DLSS5-Bot worked this way until the user agreed on 2026-12-25 that it runs every case instead. The draft records why a full run is still the safer choice for an engine. The release procedure keeps the full run.
+
+## Mission updates
+
+### [Trial of mission updates on GitHub](features/mission-update-trial.md)
+
+A small test mission in a repository of its own, with two real releases, would show that a package of a mission other than `dlss5` updates itself from GitHub. The user decided on 2027-01-01 that the trial follows the release of engine v6 and comes before another mission has its first release.
+
+**Requires:** none.
+**External:** the release of engine v6, a repository for the test mission.
 
 ## Launch preflight
 
@@ -156,12 +173,6 @@ Evolve DLSS5-ADDER into a general menu-driven bootstrap that packages a shared e
 
 **Requires:** none.
 
-### [Updates for any mission](features/updates-for-any-mission.md)
-
-A published package with one mission other than `dlss5` names its own release repository and updates itself from there. Today the engine reads updates only from DLSS5-Bot and only for the mission `dlss5`, so the release run of any other mission fails.
-
-**Requires:** none.
-
 ### [Multi-mission packages](features/multi-mission-packages.md)
 
 One `.cmd` package carries several missions. It absorbs other packages, keeps the arm state and tests of each mission separate and has a file name of its own. [Render-Bot](features/render-bot.md) builds on this feature.
@@ -170,7 +181,7 @@ One `.cmd` package carries several missions. It absorbs other packages, keeps th
 
 - **Several missions, one at a time.** Absorbing other packages, choosing one mission for each launch, and removing or exporting a mission. A package with several missions does not update itself in this slice.
 - **Updates for published bundles.** A published package with several missions updates itself from its own releases while its missions and engine are the ones that its publisher shipped, and otherwise only reports a newer release.
-  **Requires:** [Multi-mission packages: Several missions, one at a time](features/multi-mission-packages.md), [Updates for any mission](features/updates-for-any-mission.md).
+  **Requires:** [Multi-mission packages: Several missions, one at a time](features/multi-mission-packages.md).
 - **Updates for each mission.** Each mission in a package upgrades on its own from its GitHub releases.
 - **Combined launch.** Several missions run in one session. Each mission gets a research agent, and the controlling agent chooses the way forward and the order of the missions.
 

@@ -25,7 +25,7 @@ The feature has four slices. The user settled the decisions in the next three se
 ## Updates for published bundles
 
 - A published package with several missions, such as Render-Bot, updates itself from its own releases, not from those of its missions. The user raised this need on 2026-12-26.
-- The package declares its own release repository, as it declares its own file name. Today the engine checks only DLSS5-Bot's releases. The feature [Updates for any mission](updates-for-any-mission.md) changes that first for packages with one mission, and this slice builds on it (user decision, 2026-12-30).
+- The package declares its own release repository, as it declares its own file name. The feature [Updates for any mission](updates-for-any-mission.md) did this first for packages with one mission, and this slice builds on it (user decision, 2026-12-30).
 - A whole-file update applies only while the package is unmodified, which means that it holds exactly the missions and the engine that its publisher shipped. While the content differs, because the user has added, removed or edited a mission or has accepted an engine from another package, the package only reports that a newer release exists. The engine compares the content and does not remember earlier changes, so a package whose content matches the published one again also updates again (user decision, 2026-12-27).
 - This slice must ship before Render-Bot's first release.
 
