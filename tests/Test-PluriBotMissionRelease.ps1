@@ -1,17 +1,35 @@
 # Loaded by Test-PluriBotEngine.ps1: the cases of the shared tools that build, check and release the mission of a mission repository. They run
-# on small repositories that the cases create, against the stub gh, with the engine under test as the pinned engine. The mission is not
-# dlss5 wherever the engine allows it: only the interop cases need that ID, because an engine updates only packages of that mission.
+# on small repositories that the cases create, against the stub gh, with the engine under test as the pinned engine. The mission is
+# sample, except where a case is about dlss5, which updates in its own way, or about engine v5, which updates no other mission.
 . (Join-Path $PSScriptRoot 'PluriBotReleaseTools.ps1')
 
-function New-PluriBotMissionRepository {
-    param([Parameter(Mandatory=$true)][string]$Name, [string]$MissionId = 'sample', [string]$PackageFile = 'Sample-Bot.cmd')
+function Get-PluriBotEngineV5Path {
+    # The published engine v5, joined once from the source under its tag.
+    $folder = Join-Path $script:ScratchRoot 'engine-v5'
+    $engine = Join-Path $folder 'engine.cmd'
+    if (Test-Path -LiteralPath $engine) { return $engine }
+    $null = New-Item -ItemType Directory -Force $folder
+    foreach ($name in @('wrapper.cmd', 'payload.ps1')) {
+        # Redirected by cmd, because PowerShell would decode the bytes of the file.
+        $null = & cmd.exe /d /c "git -C ""$PSScriptRoot"" show v5:engine/$name > ""$folder\$name"""
+        if ($LASTEXITCODE -ne 0) { throw "Git could not read engine/$name of the tag v5." }
+    }
+    $null = & (Join-Path $PSScriptRoot '..\tools\Join-Engine.ps1') -Wrapper (Join-Path $folder 'wrapper.cmd') -Payload (Join-Path $folder 'payload.ps1') -Output $engine
+    $published = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\records\releases\v5.json')) | ConvertFrom-Json
+    Assert-PluriBotEqual (Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash.ToLowerInvariant() $published.engine_sha256 'The engine of the tag v5 is not the published one.'
 
-    # A clone of a bare origin that Git reaches under the address of fixture/Sample-Bot on GitHub. main holds mission version 1, and the
+    return $engine
+}
+
+function New-PluriBotMissionRepository {
+    param([Parameter(Mandatory=$true)][string]$Name, [string]$MissionId = 'sample', [string]$PackageFile = 'Sample-Bot.cmd', [switch]$NoUpdates, [string]$EngineFile = $EnginePath, [int]$EngineVersion = $script:CandidateIdentity.Version, [string]$GitHubName = 'fixture/Sample-Bot')
+
+    # A clone of a bare origin that Git reaches under the address of GitHubName on GitHub. main holds mission version 1, and the
     # branch r/v<engine>-2 holds version 2 one commit ahead of it, checked out and built. Previous is the package of version 1.
     $tools = New-PluriBotReleaseToolsFixture -Name $Name
     $root = Join-Path $script:ScratchRoot ($Name + '-mission')
     $origin = Join-Path $script:ScratchRoot ($Name + '-origin.git')
-    $address = 'https://github.com/fixture/Sample-Bot'
+    $address = 'https://github.com/' + $GitHubName
     $hooks = Join-Path $tools.Root 'no-hooks'
     $mission = Join-Path $root ('mission-' + $MissionId)
     $null = New-Item -ItemType Directory -Force $hooks, $mission, (Join-Path $root 'engine'), (Join-Path $root 'tests')
@@ -21,9 +39,9 @@ function New-PluriBotMissionRepository {
     foreach ($setting in @(@('core.hooksPath', $hooks), @('core.autocrlf', 'false'), @('commit.gpgsign', 'false'), @('user.name', 'fixture'), @('user.email', 'fixture@example.invalid'), @('remote.origin.url', ($address + '.git')), @(('url.' + $origin.Replace('\', '/') + '.insteadOf'), ($address + '.git')))) { $null = & git -C $root config $setting[0] $setting[1] }
     $git = { param([string[]]$Arguments) $text = (& git -C $root @Arguments 2>&1 | Out-String).Trim(); if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed: $text" }; $text }.GetNewClosure()
     $remote = { param([string]$Ref) @((& $git @('ls-remote', 'origin', $Ref)) -split '\s+')[0] }.GetNewClosure()
-    $engineBytes = [IO.File]::ReadAllBytes($EnginePath)
+    $engineBytes = [IO.File]::ReadAllBytes($EngineFile)
     $engineSha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($engineBytes))
-    $engine = $script:CandidateIdentity.Version
+    $engine = $EngineVersion
     [IO.File]::WriteAllBytes((Join-Path $root 'engine\engine.cmd'), $engineBytes)
     [IO.File]::WriteAllText((Join-Path $root 'engine\pin.json'), (ConvertTo-Json ([ordered]@{ engine_version = $engine; pluri_bot_tag = "v$engine"; pluri_bot_commit = 'c' * 40; engine_sha256 = $engineSha256 })))
     [IO.File]::WriteAllText((Join-Path $root '.gitignore'), "/build/`n/.tmp/`n")
@@ -31,17 +49,28 @@ function New-PluriBotMissionRepository {
 Invoke-PluriBotCase 'sample the package carries the mission of its repository' {
     Assert-PluriBotEqual `$script:CandidateIdentity.MissionId '$MissionId' 'The suite runs on another package.'
     Assert-PluriBotTrue (Test-Path -LiteralPath (Join-Path `$MissionRoot 'mission-$MissionId\MISSION.md')) 'The case does not find its repository.'
+    # The fixtures of the harness must work on every engine and mission that a repository can have.
+    `$own = `$script:CandidateIdentity
+    `$fixture = New-PluriBotIsolatedLaunchFixture -Name 'sample-launch'
+    Write-PluriBotRecordedRelease -Folder (Join-Path `$script:ScratchRoot 'sample-responses') -Package `$script:CandidateBytes -PackageFile '$PackageFile'
+    if (`$own.MissionId -ceq 'dlss5') { `$null = Write-PluriBotStageFixture -MachineDirectory `$fixture.MachineDirectory -Bytes `$script:CandidateBytes }
+    Invoke-PluriBotWithLocalAppData -Path `$fixture.LocalAppData -Action {
+        `$trust = (Read-PluriBotTrustState).Trust
+        Assert-PluriBotEqual (Test-PluriBotIdentityTrusted `$own `$trust) (`$null -ne (Get-PluriBotPairKey `$own)) 'The launch fixture does not hold the release of its package as the engine reads it.'
+        Assert-PluriBotEqual `$trust.Releases.Count ([int](`$own.MissionId -ceq 'dlss5')) 'The launch fixture holds another number of DLSS releases.'
+    }
 }
 "@)
     # Only the mission dlss5 has the modes of a session that diagnoses a game, so the other mission takes the template of the base.
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $(if ($MissionId -ceq 'dlss5') { 'fixtures\dlss5-mission\MISSION.md' } else { '..\missions\hello-world\MISSION.md' }))).TrimEnd()
     $previous = Join-Path $tools.Root ('previous\' + $PackageFile)
     $null = New-Item -ItemType Directory -Force (Split-Path -Parent $previous)
-    $repository = [pscustomobject]@{ Tools = $tools; Root = $root; Git = $git; Remote = $remote; Engine = $engine; EngineSha256 = $engineSha256; PackageFile = $PackageFile; Previous = $previous; Package = (Join-Path $root ('build\' + $PackageFile)); PreviousTag = "v$engine-1"; Tag = "v$engine-2"; Branch = "r/v$engine-2"; Commit = '' }
+    $repository = [pscustomobject]@{ Tools = $tools; Root = $root; GitHubName = $GitHubName; Git = $git; Remote = $remote; Engine = $engine; EngineSha256 = $engineSha256; PackageFile = $PackageFile; Previous = $previous; Package = (Join-Path $root ('build\' + $PackageFile)); PreviousTag = "v$engine-1"; Tag = "v$engine-2"; Branch = "r/v$engine-2"; Commit = '' }
     foreach ($version in @(1, 2)) {
-        # A mission other than dlss5 declares no stores and no checks.
+        # A mission other than dlss5 declares no stores and no checks, but the repository that it updates from, unless NoUpdates is set.
         $project = [ordered]@{ mission_id = $MissionId; mission_version = $version; package_file = $PackageFile; rerun = $false; approval_mode = 'default' }
         if ($MissionId -ceq 'dlss5') { $project['stores'] = @{}; $project['post_run_checks'] = @() }
+        elseif (-not $NoUpdates) { $project['release_repository'] = $GitHubName }
         [IO.File]::WriteAllText((Join-Path $mission 'PROJECT.json'), (ConvertTo-Json -InputObject $project -Compress))
         [IO.File]::WriteAllText((Join-Path $mission 'MISSION.md'), $template + "`r`nThis is version $version.`r`n")
         $null = & $git @('add', '-A')
@@ -65,9 +94,9 @@ function Get-PluriBotMissionRules {
     return @(
         @{ match = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'; stdout = (New-PluriBotReleaseListingAnswer -Releases @([pscustomobject]@{ tag = "v$($Repository.Engine)"; draft = $false; assets = @() })) }
         @{ match = "^api -H Accept: application/vnd.github.raw[+]json repos/astenlund/Pluri-Bot/contents/records/releases/v$($Repository.Engine)[.]json[?]ref=main$"; stdout = $record }
-        @{ match = '^api --paginate --slurp repos/fixture/Sample-Bot/releases'; stdout = (New-PluriBotReleaseListingAnswer -Releases $Releases) }
-        if ($Latest.Length -gt 0) { @{ match = '^api repos/fixture/Sample-Bot/releases/latest '; stdout = $Latest } }
-        if ($Files.Count -gt 0) { @{ match = '^release download v\S+ --repo fixture/Sample-Bot '; files = $Files } }
+        @{ match = "^api --paginate --slurp repos/$($Repository.GitHubName)/releases"; stdout = (New-PluriBotReleaseListingAnswer -Releases $Releases) }
+        if ($Latest.Length -gt 0) { @{ match = "^api repos/$($Repository.GitHubName)/releases/latest "; stdout = $Latest } }
+        if ($Files.Count -gt 0) { @{ match = "^release download v\S+ --repo $($Repository.GitHubName) "; files = $Files } }
     )
 }
 
@@ -210,6 +239,20 @@ Invoke-PluriBotCase 'mission package checks pass a higher version on a published
     [IO.File]::AppendAllText((Join-Path $older 'mission\MISSION.md'), "Another line.`r`n")
     $changed = & $assemble (Join-Path $older 'engine.cmd') (Join-Path $older 'mission') 'release' (Join-Path $older 'changed')
     $marked = & $assemble $EnginePath (Join-Path $repository.Root 'mission-sample') 'dev' (Join-Path $older 'marked')
+    # The package with another release repository, and with none.
+    $declaring = {
+        param([string]$Name, [string]$Declared)
+
+        $mission = Join-Path $older ('mission-' + $Name)
+        Copy-Item -LiteralPath (Join-Path $repository.Root 'mission-sample') -Destination $mission -Recurse
+        $project = [IO.File]::ReadAllText((Join-Path $mission 'PROJECT.json')) | ConvertFrom-Json -AsHashtable
+        if ($Declared.Length -gt 0) { $project['release_repository'] = $Declared } else { $project.Remove('release_repository') }
+        [IO.File]::WriteAllText((Join-Path $mission 'PROJECT.json'), (ConvertTo-Json -InputObject $project -Compress))
+
+        return & $assemble $EnginePath $mission 'release' (Join-Path $older $Name)
+    }
+    $elsewhere = & $declaring 'elsewhere' 'fixture/Other-Bot'
+    $nowhere = & $declaring 'nowhere' ''
     $renamed = Join-Path $older 'Other.cmd'
     [IO.File]::Copy($repository.Package, $renamed)
     # A package from elsewhere whose engine would do something else than define its functions when a tool loads it.
@@ -227,6 +270,8 @@ Invoke-PluriBotCase 'mission package checks pass a higher version on a published
         @{ Name = 'a marked build'; Reason = 'carries the dev build mark'; Rules = $rules; More = @('-Package', $marked) }
         @{ Name = 'another file name'; Reason = 'the file is Other.cmd, not Sample-Bot.cmd'; Rules = $rules; More = @('-Package', $renamed) }
         @{ Name = 'another engine'; Reason = 'is not the pinned engine'; Rules = $rules; More = @('-Package', $foreign) }
+        @{ Name = 'another release repository'; Reason = 'Copies of the package look for updates in fixture/Other-Bot, not in fixture/Sample-Bot'; Rules = $rules; More = @('-Package', $elsewhere) }
+        @{ Name = 'no release repository'; Reason = 'declares no release repository, so its copies never look for updates'; Rules = $rules; More = @('-Package', $nowhere) }
         @{ Name = 'an engine that Pluri-Bot has not published'; Reason = "is not the engine of the published Pluri-Bot release $engineTag"; Rules = @(@{ match = '^api --paginate --slurp repos/astenlund/Pluri-Bot/releases'; stdout = '[[]]' }) + $rules }
         @{ Name = 'an engine that its record does not name'; Reason = "is not the engine of the published Pluri-Bot release $engineTag"; Rules = @(@{ match = '/contents/records/'; stdout = '{"engine_sha256":"0","outcomes":{"readback":"pass"},"superseded":null}' }) + $rules }
         @{ Name = 'an engine that Pluri-Bot gave up after it was pinned'; Reason = "Engine release $engineTag is superseded: broken"; Rules = @(New-PluriBotGivenUpEngineRule $repository) + $rules }
@@ -391,12 +436,55 @@ Invoke-PluriBotCase 'mission engine pin takes a published engine that Pluri-Bot 
     }
 }
 
+Invoke-PluriBotCase 'mission package checks on engine v5 pass DLSS5-Bot and refuse a package whose copies would not see its release' {
+    $engine = Get-PluriBotEngineV5Path
+    foreach ($row in @(
+        @{ Name = 'dlss5'; Id = 'dlss5'; File = 'DLSS5-Bot.cmd'; GitHubName = 'astenlund/DLSS5-Bot'; Reason = 'PACKAGE CHECKS PASSED' }
+        @{ Name = 'fork'; Id = 'dlss5'; File = 'DLSS5-Bot.cmd'; GitHubName = 'fixture/Sample-Bot'; Reason = 'look for updates in astenlund/DLSS5-Bot, not in fixture/Sample-Bot' }
+        @{ Name = 'sample'; Id = 'sample'; File = 'Sample-Bot.cmd'; GitHubName = 'fixture/Sample-Bot'; Reason = 'never looks for updates of the mission sample' }
+    )) {
+        $repository = New-PluriBotMissionRepository -Name ('mission-v5-' + $row.Name) -MissionId $row.Id -PackageFile $row.File -NoUpdates -EngineFile $engine -EngineVersion 5 -GitHubName $row.GitHubName
+        $rules = Get-PluriBotMissionRules -Repository $repository -Releases @([pscustomobject]@{ tag = $repository.PreviousTag; draft = $false; assets = @() }) -Latest $repository.PreviousTag -Files (Get-PluriBotMissionFiles $repository.Previous)
+        $folder = Join-Path $repository.Tools.Root 'checked'
+        $result = Invoke-PluriBotReleaseTool -Fixture $repository.Tools -Tool 'Test-MissionPackage.ps1' -Arguments @('-Root', $repository.Root, '-Tag', $repository.Tag, '-OutputDirectory', $folder) -Rules $rules
+        Assert-PluriBotEqual ($result.ExitCode -eq 0) ($row.Name -ceq 'dlss5') "The checks judged the package on engine v5 wrongly ($($row.Name)): $($result.Text)"
+        Assert-PluriBotTrue $result.Text.Contains($row.Reason) "The checks gave another reason for the package on engine v5 ($($row.Name)): $($result.Text)"
+    }
+}
+
+Invoke-PluriBotCase 'mission suite runs the interop cases for a DLSS package on engine v5' {
+    # The published engine v5 has no update scopes, and a mission repository may still build on it with the shared tools of this commit.
+    $folder = Join-Path $script:ScratchRoot 'suite-v5'
+    $engine = Get-PluriBotEngineV5Path
+    $repository = New-PluriBotMissionRepository -Name 'mission-suite-v5' -MissionId 'dlss5' -PackageFile 'DLSS5-Bot.cmd' -EngineFile $engine -EngineVersion 5
+    $local = Join-Path ([IO.Path]::GetTempPath()) ('pbm-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $null = New-Item -ItemType Directory -Force $local
+    try {
+        $run = Invoke-PluriBotProcessWithInput -FilePath 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'Test-MissionCases.ps1'), '-UpdaterPath', $repository.Package) -InputLines @() -Environment @{ LOCALAPPDATA = $local; PLURI_BOT_MISSION_ROOT = $repository.Root; PLURI_BOT_INTEROP_PREVIOUS = $repository.Previous; PLURI_BOT_TEST_FILE_FILTER = $null; PLURI_BOT_TEST_CASE_FILTER = $null }
+        Assert-PluriBotTrue ($run.ExitCode -eq 0 -and $run.StandardOutput.Contains('ALL TESTS PASSED (4)')) "The interop cases failed for a package on engine v5: $($run.StandardOutput) $($run.StandardError)"
+    }
+    finally { [IO.Directory]::Delete($local, $true) }
+    # A package on the engine under test may declare the repository of dlss5, a field that the strict reading of v5 does not know.
+    $mission = Join-Path $repository.Root 'mission-dlss5'
+    $project = [IO.File]::ReadAllText((Join-Path $mission 'PROJECT.json')) | ConvertFrom-Json -AsHashtable
+    $project['release_repository'] = 'astenlund/DLSS5-Bot'
+    [IO.File]::WriteAllText((Join-Path $mission 'PROJECT.json'), (ConvertTo-Json -InputObject $project -Compress))
+    $declaring = Join-Path $folder 'declaring\DLSS5-Bot.cmd'
+    $null = New-Item -ItemType Directory -Force (Split-Path -Parent $declaring)
+    $null = & (Join-Path $PSScriptRoot '..\tools\Invoke-EngineAssembly.ps1') -Engine $EnginePath -Mission $mission -Kind 'release' -Output $declaring
+    $output = @($null | & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Update-MissionInteropCopy.ps1') -Previous $repository.Previous -Candidate $declaring -Scratch (Join-Path $folder 'update') -Scenario 'recorded' 2>&1)
+    Assert-PluriBotTrue ($LASTEXITCODE -eq 0) "Engine v5 could not update to a package that declares its repository: $($output | Out-String)"
+    $result = ($output | Select-Object -Last 1 | Out-String) | ConvertFrom-Json
+    Assert-PluriBotTrue ($result.staging -ceq 'staged' -and $result.publishedSha256 -ceq $result.candidatePublishedSha256) "Engine v5 did not take the package that declares its repository: $($result | ConvertTo-Json -Compress)"
+}
+
 Invoke-PluriBotCase 'mission suite runs the cases of the repository and the interop updates from an earlier release, and refuses a repository without cases' {
-    # Only the interop cases need the mission dlss5, because an engine updates only packages of that mission. The runner that opens a hidden desktop is left out, since
-    # this suite already runs on one.
+    # The mission dlss5 and any other mission update in ways of their own, so the interop cases run for both. The runner that opens a hidden
+    # desktop is left out, since this suite already runs on one.
     $repository = New-PluriBotMissionRepository -Name 'mission-suite' -MissionId 'dlss5' -PackageFile 'DLSS5-Bot.cmd'
     # PowerShell takes the brackets as a wildcard wherever a tool does not say that a path is literal.
     $sample = New-PluriBotMissionRepository -Name 'mission-suite-[sample]'
+    $fixed = New-PluriBotMissionRepository -Name 'mission-suite-fixed' -NoUpdates
     $tools = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\tools'))
     $runner = Join-Path $repository.Tools.Root 'Run-MissionSuite.ps1'
     [IO.File]::WriteAllText($runner, "param([string]`$Root, [string]`$Package, [string]`$Previous = '', [string]`$OutputPath, [int]`$Workers, [int]`$Minutes)`r`n& pwsh -NoProfile -File '$tools\Invoke-MissionSuite.ps1' -Root `$Root -Package `$Package -Previous `$Previous -OutputPath `$OutputPath -Workers 2 -Minutes 10 -Runner '$tools\Invoke-SuiteToFile.ps1'`r`nexit `$LASTEXITCODE`r`n")
@@ -414,6 +502,11 @@ Invoke-PluriBotCase 'mission suite runs the cases of the repository and the inte
     try {
         $updated = & $run $repository @('-Previous', $repository.Previous)
         Assert-PluriBotTrue ($updated.ExitCode -eq 0 -and $updated.StandardOutput.Contains('ALL TESTS PASSED (4)')) "The suite with the interop cases failed: $($updated.StandardOutput) $($updated.StandardError)"
+        $other = & $run $sample @('-Previous', $sample.Previous)
+        Assert-PluriBotTrue ($other.ExitCode -eq 0 -and $other.StandardOutput.Contains('ALL TESTS PASSED (4)')) "The suite with the interop cases of another mission failed: $($other.StandardOutput) $($other.StandardError)"
+        # An earlier release that never looks for updates has no updater to test.
+        $still = & $run $fixed @('-Previous', $fixed.Previous)
+        Assert-PluriBotTrue ($still.ExitCode -eq 0 -and $still.StandardOutput.Contains('ALL TESTS PASSED (1)') -and $still.StandardOutput.Contains('its copies never update themselves')) "The suite with an earlier release without updates failed: $($still.StandardOutput) $($still.StandardError)"
         $alone = & $run $sample @()
         Assert-PluriBotTrue ($alone.ExitCode -eq 0 -and $alone.StandardOutput.Contains('ALL TESTS PASSED (1)')) "The suite without an earlier release failed: $($alone.StandardOutput) $($alone.StandardError)"
         # The interop cases pass here, so only the missing cases of the mission can fail the suite.

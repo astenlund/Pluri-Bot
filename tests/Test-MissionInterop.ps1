@@ -1,6 +1,5 @@
 # Loaded by Test-MissionCases.ps1 when there is an earlier release to update: the interop cases, in which the updater of that release, at
-# $interopPrevious, updates a copy of itself to the candidate at $UpdaterPath. They do not depend on what the mission says. An engine
-# updates only packages of the mission dlss5 so far, so with any other mission these cases fail.
+# $interopPrevious, updates a copy of itself to the candidate at $UpdaterPath. They do not depend on what the mission says.
 
 function Invoke-PluriBotInteropUpdate {
     param([Parameter(Mandatory=$true)][string]$Scenario)

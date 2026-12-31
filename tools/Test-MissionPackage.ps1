@@ -13,6 +13,8 @@ $ErrorActionPreference = 'Stop'
 
 # The checks of a mission's package before its release, run by the release workflow on the package that it built from the candidate:
 #  - The package is in published form, carries no build mark, has the file name that the mission declares, and its versions are those of -Tag.
+#  - Its copies look for updates in the repository that releases it. A release with another repository could not be corrected by a later
+#    one, because the copies would never see it. An engine before v6 has no update scopes, and only DLSS5-Bot's packages update on it.
 #  - Its engine is the pinned engine, and a published Pluri-Bot release has that engine. The pin tool refused an engine that Pluri-Bot had
 #    given up by then, and this check also refuses one that was given up after it was pinned.
 #  - Against the latest published release of the repository, neither half of the version goes down, at least one goes up, and an unchanged
@@ -36,6 +38,17 @@ if ($null -ne $identity.Mark) { $refusals.Add("The package carries the $($identi
 if ($identity.MissionId -cne $mission.Id) { $refusals.Add("The package carries the mission $($identity.MissionId), not $($mission.Id).") }
 if ($identity.PackageFile -cne $mission.PackageFile -or [IO.Path]::GetFileName($Package) -cne $mission.PackageFile) { $refusals.Add("The package's mission declares the file name $($identity.PackageFile), and the file is $([IO.Path]::GetFileName($Package)), not $($mission.PackageFile).") }
 if ("v$($identity.Version)-$($identity.MissionVersion)" -cne $Tag) { $refusals.Add("The package is v$($identity.Version)-$($identity.MissionVersion), not $Tag.") }
+
+if ($null -ne (Get-Command Get-PluriBotUpdateScope -CommandType Function -ErrorAction SilentlyContinue)) {
+    $scope = Get-PluriBotUpdateScope $identity
+    if ($null -eq $scope) { $refusals.Add("The package's mission declares no release repository, so its copies never look for updates. Add release_repository to PROJECT.json.") }
+    elseif (-not (Test-PluriBotSameRepository $scope.Repository $repository)) { $refusals.Add("Copies of the package look for updates in $($scope.Repository), not in $repository, which would release it.") }
+}
+# An engine before v6 reads updates only for the mission dlss5, from the one repository that it names.
+elseif ($identity.MissionId -ceq 'dlss5') {
+    if ($script:PluriBotReleaseRepository -ine $repository) { $refusals.Add("Copies of the package look for updates in $script:PluriBotReleaseRepository, not in $repository, which would release it.") }
+}
+else { $refusals.Add("The pinned engine v$($identity.Version) never looks for updates of the mission $($identity.MissionId), so its copies would never update. Pin engine v6 or later and add release_repository to PROJECT.json.") }
 
 $pin = Read-EnginePin
 if ($identity.EngineSha256 -cne $pin.engine_sha256) { $refusals.Add("The package's engine $($identity.EngineSha256) is not the pinned engine $($pin.engine_sha256).") }

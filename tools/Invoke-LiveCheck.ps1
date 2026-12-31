@@ -14,8 +14,8 @@ $ErrorActionPreference = 'Stop'
 # the package runs as the shared copy of a scratch store, and this machine's own store stays untouched. GitHub can still name the previous
 # release for a while, and the reader asks GitHub without a sign-in, whose limit a hosted runner shares with other jobs, so every other
 # answer than a pass is asked again until -Minutes have passed. The exception is an engine that refuses to run the check from this package,
-# because it allows the check only under another file name. The engine reads only the releases of its own release repository, so a mission
-# that is not released there cannot pass.
+# because it allows the check only under another file name, or because the mission declares no release repository. The engine reads only the
+# releases of the repository that the mission updates from, so a package that is released elsewhere cannot pass.
 . (Join-Path $PSScriptRoot 'Mission-Repository.ps1') -MissionRoot $Root
 $Package = if ($Package.Length -gt 0) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Package) } else { Join-Path $script:CandidateRepository ('build\' + (Read-Mission).PackageFile) }
 $sha256 = Get-FileSha256 $Package
