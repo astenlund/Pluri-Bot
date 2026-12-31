@@ -262,6 +262,15 @@ Invoke-PluriBotCase 'configure machine config read, write, concurrent change and
         [IO.File]::WriteAllText($path, '{"schema_version":1,"second":1}')
         $null = Reset-PluriBotMachineConfig
         Assert-PluriBotEqual ([IO.File]::ReadAllText($path + '.bkp')) '{"schema_version":1,"second":1}' 'A second reset did not replace the earlier backup.'
+        # A reset that cannot replace the file leaves it and its earlier backup as they were.
+        [IO.File]::WriteAllText($path, '{"schema_version":1,"third":1}')
+        $held = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try { Assert-PluriBotThrows { $null = Reset-PluriBotMachineConfig } ([IO.IOException]) 'A reset replaced a file that Windows holds.' 'Atomic replacement failed' }
+        finally { $held.Dispose() }
+        Assert-PluriBotEqual ([IO.File]::ReadAllText($path)) '{"schema_version":1,"third":1}' 'The failed reset changed the file.'
+        Assert-PluriBotEqual ([IO.File]::ReadAllText($path + '.bkp')) '{"schema_version":1,"second":1}' 'The failed reset replaced the earlier backup.'
+        Assert-PluriBotEqual @(Get-ChildItem -LiteralPath (Split-Path -Parent $path) -Force -Filter '*.rollback-*').Count 0 'The failed reset left a copy of the earlier backup behind.'
+        $null = Reset-PluriBotMachineConfig
         Assert-PluriBotEqual (Reset-PluriBotMachineConfig) 'not-needed' 'A reset of a valid file changed it.'
         Remove-Item -LiteralPath $path
         Assert-PluriBotEqual (Reset-PluriBotMachineConfig) 'written' 'A reset of an absent file did not write one.'

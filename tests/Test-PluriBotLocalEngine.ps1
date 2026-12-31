@@ -1,33 +1,13 @@
 # Loaded by Test-PluriBotEngine.ps1: the cases of a local engine's adoption into a game copy, its trust, the published mission its adoption records, the worker of a copy running one
 # that stages a successor, and the Take or Keep a newer release meets on such a copy.
 
-function Invoke-PluriBotCapturedConsole {
-    param([Parameter(Mandatory=$true)][scriptblock]$Body)
-
-    # Runs the block with the console's output and error streams captured, and returns its result with both texts.
-    $priorOut = [Console]::Out
-    $priorError = [Console]::Error
-    $out = [IO.StringWriter]::new()
-    $err = [IO.StringWriter]::new()
-    try {
-        [Console]::SetOut($out)
-        [Console]::SetError($err)
-        $result = & $Body
-    }
-    finally {
-        [Console]::SetOut($priorOut)
-        [Console]::SetError($priorError)
-    }
-
-    return [pscustomobject]@{ Result = $result; Out = $out.ToString(); Err = $err.ToString() }
-}
-
 function New-PluriBotLocalEngineStore {
     param([Parameter(Mandatory=$true)][string]$Name, [Parameter(Mandatory=$true)][byte[]]$CopyBytes, [hashtable]$Whole = $null, [hashtable]$Local = @{}, [switch]$NoEngineRecord, [hashtable]$EngineRecord = $null, [hashtable]$History = $null)
 
     # A game copy beside a test store that records the candidate as a verified release, so the copy's own release is the candidate's pair,
     # and its engine, unless NoEngineRecord leaves the store as one that only a local engine's launches have used or EngineRecord names others.
-    # History, when given, is the mission engine history in place of the one the engine records imply.
+    # History, when given, is the mission engine history in place of the one the engine records imply. A session has found the candidate's
+    # engine published, so a release on it may be taken.
     $root = Join-Path $script:ScratchRoot $Name
     $game = Join-Path $root 'game'
     New-Item -ItemType Directory -Force $game | Out-Null
@@ -38,7 +18,7 @@ function New-PluriBotLocalEngineStore {
     New-Item -ItemType Directory -Force $store | Out-Null
     if ($null -eq $Whole) { $Whole = @{ $script:CandidateVersion = $script:CandidateIdentity.Sha256 } }
     $engine = if ($null -ne $EngineRecord) { $EngineRecord } elseif ($NoEngineRecord) { @{} } else { @{ $script:CandidateVersion = $script:CandidateIdentity.EngineSha256 } }
-    Write-PluriBotMachineTrustFixture -MachineDirectory $store -Whole $Whole -Engine $engine -Local $Local -History $History
+    Write-PluriBotMachineTrustFixture -MachineDirectory $store -Whole $Whole -Engine $engine -Local $Local -History $History -Published $script:CandidateIdentity
 
     return [pscustomobject]@{ Root = $root; Game = $game; Copy = $copyPath; LocalAppData = $localAppData; Store = $store }
 }
@@ -110,6 +90,7 @@ function New-PluriBotLocalTakeFixture {
     foreach ($key in $ExtraWhole.Keys) { $whole[$key] = $ExtraWhole[$key] }
     $records = if ($Unadopted) { @{} } else { @{ $local.EngineSha256 = $script:CandidateVersion } }
     $store = New-PluriBotLocalEngineStore -Name $Name -CopyBytes $copyBytes -Whole $whole -Local $records -NoEngineRecord:$NoEngineRecord -EngineRecord $EngineRecord
+    Write-PluriBotMachineTrustFixture -MachineDirectory $store.Store -Published $release
 
     return [pscustomobject]@{ Store = $store; Local = $local; CopyBytes = $copyBytes; ReleaseBytes = $releaseBytes; Release = $release; ReleasePair = $releasePair }
 }
@@ -306,7 +287,7 @@ Invoke-PluriBotCase 'a local engine copy counts its mission as published only by
         # published mission its adoption recorded, so the restored mission is kept and offered for replacement rather than replaced by Take.
         $other = $recorded.PSObject.Copy()
         $other.MissionId = 'hello-world'
-        $restored = Get-PluriBotMissionEditState $other -NewMissionId 'dlss5'
+        $restored = Get-PluriBotMissionEditState $other -NewProject $recorded.Project
         Assert-PluriBotTrue ($restored.OwnRelease -ceq 'none' -and $null -eq $restored.ReleaseMissionHash) "A write back to the DLSS mission kept the dropped release's published mission: $($restored.OwnRelease) $($restored.ReleaseMissionHash)"
         $reset = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $localBytes -State (ConvertTo-PluriBotStateBody $restored))
         $restoredTake = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotUpdatedCopyBytes -Local $reset -Chosen $release -Trust $takeTrust)
@@ -567,7 +548,8 @@ Invoke-PluriBotCase 'a local engine copy''s own worker stages a successor while 
             Invoke-PluriBotWithRecordedResponses -RecordedResponsesFolder $responses -Action {
                 & {
                     # Let notification setup create the channel. Run the worker here and replace the toast.
-                    function Invoke-PluriBotWindowsToast { param($Message) return $true }
+                    $script:LocalToast = ''
+                    function Invoke-PluriBotWindowsToast { param($Message) $script:LocalToast = $Message; return $true }
                     function Start-PluriBotUpdateWorker {
                         param($Channel, $BootstrapPath)
                         Assert-PluriBotEqual $BootstrapPath $store.Copy 'Setup dispatched the worker for another copy.'
@@ -580,6 +562,7 @@ Invoke-PluriBotCase 'a local engine copy''s own worker stages a successor while 
                         Assert-PluriBotTrue ($null -ne $script:PluriBotChannel) "The local copy did not create a channel: $notification"
                         $status = Read-PluriBotChannelStatus $script:PluriBotChannel
                         Assert-PluriBotTrue ($status['state'] -ceq 'staged' -and $status['current_release'] -ceq $oldPair -and $status['staged_release'] -ceq $successorPair) "The local copy did not stage the successor with both pairs: $($status | ConvertTo-Json -Compress)"
+                        Assert-PluriBotTrue $script:LocalToast.Contains('offers to take it or to keep the local engine') "The notice of the download does not mention the choice: $($script:LocalToast)"
                     }
                     finally {
                         if ($null -ne $script:PluriBotChannel) { Complete-PluriBotLaunchChannel -Channel $script:PluriBotChannel }
@@ -1096,6 +1079,19 @@ Invoke-PluriBotCase 'Take over a local engine writes its engine backup before it
     Assert-PluriBotTrue ($caught -is [IO.IOException] -and $caught -isnot [IO.InvalidDataException] -and $caught.Message.StartsWith('Atomic replacement failed: ' + $backup + '.', [StringComparison]::Ordinal)) "Take over a held engine backup did not fail on that write: $caught"
     Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($slot)) -Right $script:CandidateBytes) 'A Take that failed on its engine backup had already promoted the stage into the slot.'
     Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($take.Store.Copy)) -Right $take.CopyBytes) 'A Take that failed on its engine backup changed the copy.'
+    # A copy that another program reads cannot be replaced, and the failed Take leaves both earlier backups.
+    $caught = $null
+    [IO.File]::WriteAllBytes($take.Store.Copy + '.bkp', [byte[]]@(2))
+    $hold = [IO.File]::Open($take.Store.Copy, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        try { $null = Invoke-PluriBotLocalStartup -Store $take.Store -EngineSha256 $take.Local.EngineSha256 -Keys @('y', 'Enter') -Ask $true }
+        catch { $caught = $_.Exception }
+    }
+    finally { $hold.Dispose() }
+    Assert-PluriBotTrue ($caught -is [IO.IOException] -and $caught.Message.StartsWith('Atomic replacement failed: ' + $take.Store.Copy + '.', [StringComparison]::Ordinal)) "Take over a held copy did not fail on the replacement of the copy: $caught"
+    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($take.Store.Copy)) -Right $take.CopyBytes) 'A Take that failed on the copy changed the copy.'
+    Assert-PluriBotEqual (@([IO.File]::ReadAllBytes($backup)) -join ',') '1' 'A Take that failed on the copy replaced the earlier engine backup.'
+    Assert-PluriBotEqual (@([IO.File]::ReadAllBytes($take.Store.Copy + '.bkp')) -join ',') '2' 'A Take that failed on the copy replaced the earlier .bkp.'
     # Once the backup can be written, Take keeps the local package there, promotes the stage and applies the release.
     $run = Invoke-PluriBotLocalStartup -Store $take.Store -EngineSha256 $take.Local.EngineSha256 -Keys @('y', 'Enter') -Ask $true
     $taken = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($take.Store.Copy))

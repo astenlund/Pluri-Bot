@@ -551,6 +551,13 @@ Invoke-PluriBotCase 'releases the update channel names pairs and a legacy channe
     $staged.Remove('current_release')
     $notice = Get-PluriBotUpdateNotice $staged
     Assert-PluriBotTrue $notice.Contains('current release engine version 1 (no verified release), staged release v1-2') "The staged notice for a copy without a verified release does not name its engine version: $notice"
+    # Only a copy on a local engine is asked before it takes the release.
+    foreach ($toast in @($false, $true)) {
+        $plain = Get-PluriBotUpdateNotice $staged -Toast:$toast
+        $local = Get-PluriBotUpdateNotice $staged -Toast:$toast -LocalEngine
+        Assert-PluriBotTrue ($plain.Contains('when convenient to activate it') -and -not $plain.Contains('local engine')) "The staged notice does not say how the release is activated, as a toast ${toast}: $plain"
+        Assert-PluriBotTrue ($local.Contains('offers to take it or to keep the local engine') -and -not $local.Contains('activate it')) "The staged notice for a local engine does not mention the choice, as a toast ${toast}: $local"
+    }
 }
 
 Invoke-PluriBotCase 'releases live check reports the latest release current only for the canonical copy''s own bytes, writing nothing' {

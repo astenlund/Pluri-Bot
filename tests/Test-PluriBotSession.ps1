@@ -75,8 +75,8 @@ function New-PluriBotTrackedUpdaterFixture {
 function Get-PluriBotTestEngineTrustLines {
     param([Parameter(Mandatory=$true)]$Identity)
 
-    # Engine-file lines trusting a package's engine for its mission.
-    return "### engine_trust.$($Identity.Version): $($Identity.EngineSha256)`r`n### mission_engines.$($Identity.MissionId): $($Identity.Version)`r`n"
+    # Engine-file lines trusting a package's engine for its mission, with the vendor lock that the mission's first run writes.
+    return "### engine_trust.$($Identity.Version): $($Identity.EngineSha256)`r`n### mission_engines.$($Identity.MissionId): $($Identity.Version)`r`n### mission_vendor.$($Identity.MissionId): $($Identity.EngineVendor)`r`n"
 }
 
 function Get-PluriBotTestReleaseTrustLines {
@@ -2553,7 +2553,7 @@ Invoke-PluriBotCase 'isolated updater failure reports retained candidate' {
 
     Assert-PluriBotEqual $process.ExitCode 4 'Updater write failure did not produce exit code 4.'
     $combinedOutput = $process.StandardOutput + $process.StandardError
-    Assert-PluriBotTrue $combinedOutput.Contains('DLSS5-Bot could not continue:') 'Updater failure did not use the gamer-facing error boundary.'
+    Assert-PluriBotTrue $combinedOutput.Contains('DLSS5-Bot could not continue:') "Updater failure did not use the gamer-facing error boundary: $combinedOutput"
     $retained = @(Get-ChildItem -LiteralPath $engineDirectory -Filter '.ENGINE.md.candidate-*' -File)
     Assert-PluriBotEqual $retained.Count 1 'Updater failure did not retain exactly one failed engine file candidate.'
     Assert-PluriBotTrue $combinedOutput.Contains("Retained failed candidate: $($retained[0].FullName)") 'Updater failure did not report the exact retained candidate path.'

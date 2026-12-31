@@ -14,7 +14,7 @@ set "PLURI_BOT_INPUT_%PLURI_BOT_INPUT_COUNT%=%~1"
 shift
 goto pluri_bot_collect_arguments
 :pluri_bot_arguments_ready
-rem PLURI_BOT_ENGINE_VERSION=5
+rem PLURI_BOT_ENGINE_VERSION=6
 rem The next blocks hold no label and nothing jumps over them, because cmd can miss a label far ahead in a copy with bare LF line endings.
 rem Their last lines are indented, because every engine takes the first line that holds only a closing parenthesis as the end of the batch block.
 set "PLURI_BOT_REASON="

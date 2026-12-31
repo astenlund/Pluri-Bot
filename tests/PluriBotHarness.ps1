@@ -326,18 +326,28 @@ function New-PluriBotIsolatedLaunchFixture {
     }
 }
 
+function Add-PluriBotEnginePublicationNote {
+    param([Parameter(Mandatory=$true)][Collections.IDictionary]$Notes, [Parameter(Mandatory=$true)]$Identity)
+
+    # Records the package's engine as published at its vendor. An engine before v6 has no such record and needs none.
+    if ($null -eq (Get-Command Get-PluriBotEnginePublicationKey -CommandType Function -ErrorAction Ignore)) { return }
+    $Notes[(Get-PluriBotEnginePublicationKey $Identity)] = $Identity.EngineSha256
+}
+
 function Add-PluriBotStoreReleaseRecord {
     param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][string]$PackagePath)
 
-    # Records a DLSS package as a release this machine verified, as the release procedure's install does, keeping the rest of the engine file.
-    # Another mission's package has no release pair, so it gets no record.
+    # Records a package as a release this machine verified, and its engine as published, as a session does, keeping the rest of the file. A
+    # package without a release pair, as one of a mission that never updates, gets no record.
     $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($PackagePath))
     if ($null -eq (Get-PluriBotPairKey $identity)) { return }
     $path = Join-Path $MachineDirectory 'engine\ENGINE.md'
     New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
     $notes = if (Test-Path -LiteralPath $path) { Read-PluriBotNotesFile -Path $path -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker } else { [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal) }
     $notes['schema_version'] = '1'
-    $notes["release_trust.$($identity.Version)-$($identity.MissionVersion)"] = $identity.PublishedSha256
+    $source = if ($identity.MissionId -ceq 'dlss5') { 'release_trust.' } else { 'mission_release.' + (Get-PluriBotReleaseSource $identity).Replace('/', '.') + '.' }
+    $notes[$source + (Get-PluriBotPairKey $identity)] = $identity.PublishedSha256
+    Add-PluriBotEnginePublicationNote -Notes $notes -Identity $identity
     $text = ConvertTo-PluriBotNotesDocument -Notes $notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
     [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
@@ -607,11 +617,12 @@ function New-PluriBotPackageVariant {
 }
 
 function New-PluriBotTrustFixture {
-    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, $Notes = $null, [hashtable]$Local = @{})
+    param([hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, $Notes = $null, [hashtable]$Local = @{}, [object[]]$Published = @())
 
     # Engine-file trust records. A release record's key is a pair, or an engine version that stands for that version with the candidate's
     # mission version. Without -History, each engine record joins the DLSS mission's history, as a verified DLSS copy's admission adds it.
-    # -Local maps a local engine's hash to its engine version, as its adoption records it.
+    # -Local maps a local engine's hash to its engine version, as its adoption records it. -Published names packages whose engines a session's
+    # check found published at their vendor.
     if ($null -eq $Notes) {
         $Notes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         $Notes['schema_version'] = '1'
@@ -622,6 +633,7 @@ function New-PluriBotTrustFixture {
     }
     foreach ($version in $Engine.Keys) { $Notes["engine_trust.$version"] = $Engine[$version] }
     foreach ($hash in $Local.Keys) { $Notes["local_engine.$hash"] = [string]$Local[$hash] }
+    foreach ($identity in $Published) { Add-PluriBotEnginePublicationNote -Notes $Notes -Identity $identity }
     if ($null -eq $History) { $History = $(if ($Engine.Count -gt 0) { @{ 'dlss5' = @($Engine.Keys) } } else { @{} }) }
     foreach ($mission in $History.Keys) {
         $versions = @($History[$mission])
@@ -632,15 +644,24 @@ function New-PluriBotTrustFixture {
     return [pscustomobject]@{ Notes = $Notes; Trust = Get-PluriBotTrustMap $Notes }
 }
 
+function ConvertTo-PluriBotTestLfBytes {
+    param([Parameter(Mandatory=$true)][byte[]]$Bytes)
+
+    # The copy a Git checkout without CRLF conversion, or an editor saving with LF endings, leaves behind.
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+
+    return $utf8.GetBytes($utf8.GetString($Bytes).Replace([string][char]13 + [char]10, [string][char]10))
+}
+
 function Write-PluriBotMachineTrustFixture {
-    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, [hashtable]$Local = @{})
+    param([Parameter(Mandatory=$true)][string]$MachineDirectory, [hashtable]$Whole = @{}, [hashtable]$Engine = @{}, [hashtable]$History = $null, [hashtable]$Local = @{}, [object[]]$Published = @())
 
     # Adds the records to the store's engine file, keeping what it already holds, in a store that carries the test-store marker.
     New-Item -ItemType Directory -Force (Join-Path $MachineDirectory 'engine') | Out-Null
     [IO.File]::WriteAllText((Join-Path $MachineDirectory 'test-store.marker'), "isolated test store`r`n", [Text.ASCIIEncoding]::new())
     $path = Join-Path $MachineDirectory 'engine\ENGINE.md'
     $existing = if (Test-Path -LiteralPath $path) { Read-PluriBotNotesFile -Path $path -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker } else { $null }
-    $fixture = New-PluriBotTrustFixture -Whole $Whole -Engine $Engine -History $History -Notes $existing -Local $Local
+    $fixture = New-PluriBotTrustFixture -Whole $Whole -Engine $Engine -History $History -Notes $existing -Local $Local -Published $Published
     $text = ConvertTo-PluriBotNotesDocument -Notes $fixture.Notes -BeginMarker $EngineBeginMarker -EndMarker $EngineEndMarker -KnownOrder $EngineFileOrder
     [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
@@ -653,6 +674,94 @@ function Get-PluriBotLaunchStatus {
     $line = @($process.StandardOutput.Split([char[]]@([char]13, [char]10), [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_.StartsWith('{', [StringComparison]::Ordinal) })[-1]
 
     return $line | ConvertFrom-Json
+}
+
+function Invoke-PluriBotCapturedConsole {
+    param([Parameter(Mandatory=$true)][scriptblock]$Body)
+
+    # Runs the block with the console's output and error streams captured, and returns its result with both texts.
+    $priorOut = [Console]::Out
+    $priorError = [Console]::Error
+    $out = [IO.StringWriter]::new()
+    $err = [IO.StringWriter]::new()
+    try {
+        [Console]::SetOut($out)
+        [Console]::SetError($err)
+        $result = & $Body
+    }
+    finally {
+        [Console]::SetOut($priorOut)
+        [Console]::SetError($priorError)
+    }
+
+    return [pscustomobject]@{ Result = $result; Out = $out.ToString(); Err = $err.ToString() }
+}
+
+function Get-PluriBotMergeInputFolders {
+    param([Parameter(Mandatory=$true)][string]$Scratch)
+
+    # Each input folder's files by name, with their bytes.
+    $folders = [ordered]@{}
+    foreach ($name in @('edited', 'release', 'ancestor')) {
+        $folder = Join-Path $Scratch $name
+        if (-not (Test-Path -LiteralPath $folder)) { continue }
+        $files = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File | Sort-Object Name)) { $files[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) }
+        $folders[$name] = $files
+    }
+
+    return $folders
+}
+
+function Invoke-PluriBotMergeWithAgent {
+    param([Parameter(Mandatory=$true)][string]$PackagePath, [scriptblock]$Write = $null, [object[]]$Keys = @(), [ValidateSet('normal', 'unproven', 'not-started')][string]$Agent = 'normal', [ValidateSet('claude', 'codex')][string]$Kind = 'claude', [string]$Preflight = '', [string]$SelectFailure = '')
+
+    # Replaces the host, its preflight and its process: the fake agent records what it was given, runs the writer on the scratch folder and exits.
+    $hostKind = $Kind
+    $preflightRefusal = $Preflight
+    $selectFailure = $SelectFailure
+    function Select-PluriBotAgent {
+        if ($selectFailure.Length -gt 0) { throw [IO.FileNotFoundException]::new($selectFailure) }
+
+        return [pscustomobject]@{ Kind = $hostKind; Command = ('C:\fake-host\' + $hostKind + '.exe'); Model = ''; Effort = 'high' }
+    }
+    function Get-PluriBotLaunchPreflightRefusal { param([string]$Path, [switch]$Target) return $preflightRefusal }
+    $writer = $Write
+    $agentKind = $Agent
+    $script:MergeSeen = $null
+    function Start-PluriBotAgentProcess {
+        param($Info)
+        $scratch = $Info.WorkingDirectory
+        $prompt = @(Get-ChildItem -LiteralPath $scratch -File -Filter 'pluri-bot-agent-prompt-*.md')
+        $script:MergeSeen = [pscustomobject]@{
+            Scratch = $scratch
+            Folders = [string[]]@(Get-ChildItem -LiteralPath $scratch -Directory | ForEach-Object { $_.Name } | Sort-Object)
+            Edited = [string[]]@(Get-ChildItem -LiteralPath (Join-Path $scratch 'edited') -File | ForEach-Object { $_.Name })
+            EditedCleanup = $(if (Test-Path -LiteralPath (Join-Path $scratch 'edited\INSTRUCTIONS.cleanup-boundary.md')) { [IO.File]::ReadAllBytes((Join-Path $scratch 'edited\INSTRUCTIONS.cleanup-boundary.md')) } else { $null })
+            Inputs = (Get-PluriBotMergeInputFolders $scratch)
+            Prompt = $(if ($prompt.Count -eq 1) { [IO.File]::ReadAllText($prompt[0].FullName) } else { '' })
+            Arguments = [string[]]@($Info.ArgumentList)
+            Refusal = (Get-PluriBotGuardRefusal (Get-PluriBotGuardToken $PackagePath))
+        }
+        if ($agentKind -ceq 'not-started') { throw [ComponentModel.Win32Exception]::new(2) }
+        if ($agentKind -ceq 'unproven') { throw [InvalidOperationException]::new('Injected ambiguous launch.') }
+        if ($null -ne $writer) { & $writer $scratch }
+        $start = [Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /c exit 0')
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+
+        return [Diagnostics.Process]::Start($start)
+    }
+    $script:PluriBotConsole = New-PluriBotSubstitutedConsole $Keys
+    # A menu launch has never set the update channel, which StrictMode makes an error to read.
+    Remove-Variable -Name PluriBotChannel -Scope Script -ErrorAction SilentlyContinue
+    $identity = $script:PluriBotExecutingIdentity
+    $message = ''
+    try { Invoke-PluriBotMissionMerge -Path $PackagePath -ExpectMission $identity.MissionSha256 -Offered (Get-PluriBotUpdateOffer $identity.State.Update).Offered }
+    catch [InvalidOperationException] { $message = $_.Exception.Message }
+    finally { if ($null -eq (Get-Variable -Name PluriBotChannel -Scope Script -ErrorAction SilentlyContinue)) { $script:PluriBotChannel = $null } }
+
+    return [pscustomobject]@{ Message = $message; Text = (Get-PluriBotConsoleText); Seen = $script:MergeSeen }
 }
 
 function New-PluriBotSubstitutedConsole {
@@ -772,7 +881,7 @@ function New-PluriBotPlainPackageBytes {
     return ,(New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files $files)
 }
 
-# A trusted stage under the machine directory: the staged file, its metadata, and its whole-file release record in the engine file.
+# A trusted stage under the machine directory: the staged file, its metadata, and the records of its release and its published engine.
 function Write-PluriBotStageFixture {
     param([Parameter(Mandatory=$true)][string]$MachineDirectory, [Parameter(Mandatory=$true)][byte[]]$Bytes, [switch]$Untrusted, [int]$LegacyVersion = 0)
 
@@ -786,9 +895,9 @@ function Write-PluriBotStageFixture {
     $metadata = [ordered]@{ schema_version = 2; state = 'staged'; release = $pair; tag = 'v' + $pair; sha256 = $identity.Sha256; repository = $script:PluriBotReleaseRepository; file_name = 'DLSS5-Bot.cmd'; fetched_at = (Get-PluriBotUtcStamp) }
     [IO.File]::WriteAllText((Join-Path $updates 'stage.json'), ($metadata | ConvertTo-Json -Compress) + "`r`n", [Text.UTF8Encoding]::new($false))
     if ($Untrusted) { return $identity }
-    # A legacy file, another mission's package or one without a mission version has no pair, so it gets no release record.
-    if ($LegacyVersion -gt 0 -or $null -eq (Get-PluriBotPairKey $identity)) { return $identity }
-    Write-PluriBotMachineTrustFixture -MachineDirectory $MachineDirectory -Whole @{ ([string]$identity.Version + '-' + [string]$identity.MissionVersion) = $identity.Sha256 } -History @{}
+    # A legacy file, another mission's package or one without a mission version is no DLSS release, so it gets no release record.
+    if ($LegacyVersion -gt 0 -or $identity.MissionId -cne 'dlss5' -or $null -eq (Get-PluriBotPairKey $identity)) { return $identity }
+    Write-PluriBotMachineTrustFixture -MachineDirectory $MachineDirectory -Whole @{ ([string]$identity.Version + '-' + [string]$identity.MissionVersion) = $identity.Sha256 } -History @{} -Published $identity
 
     return $identity
 }
@@ -827,7 +936,12 @@ function Write-PluriBotRecordedRelease {
         [string]$Tag = '',
         [string]$Digest = 'auto',
         [string]$Checksum = '',
-        [string]$PackageName = 'DLSS5-Bot.cmd',
+        [string]$PackageFile = 'DLSS5-Bot.cmd',
+        [string]$PackageName = $PackageFile,
+        [string]$Api = $script:ReleaseApi,
+        [switch]$NoVendorRelease,
+        [string]$VendorEngineSha256 = '',
+        [string]$VendorDigest = 'auto',
         [string]$PackageLocation = '',
         [string]$PackageState = 'uploaded',
         [long]$PackageSize = -1,
@@ -842,31 +956,50 @@ function Write-PluriBotRecordedRelease {
 
     # The repository's latest release as recorded responses: its metadata, its two assets behind GitHub's asset redirect, an unrelated
     # asset and any extra asset entries as given. Digest 'auto' reports the package's SHA-256, 'none' reports none, anything else is
-    # reported as given. Index entries replace or add recorded responses by URL.
+    # reported as given. The engine release that the package's vendor published for its engine version is recorded too, unless
+    # NoVendorRelease is set or the engine names no vendor, as before v6; VendorEngineSha256 makes it name another engine, and VendorDigest
+    # works as Digest does. Index entries replace or add recorded responses by URL.
     New-Item -ItemType Directory -Force $Folder | Out-Null
     if ($Tag.Length -eq 0) {
         $identity = Get-PluriBotBootstrapIdentity -Bytes $Package
         $Tag = 'v' + [string]$identity.Version + '-' + [string]$identity.MissionVersion
     }
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Package)).ToLowerInvariant()
-    $sum = [Text.Encoding]::ASCII.GetBytes($(if ($Checksum.Length -gt 0) { $Checksum } else { $hash + '  DLSS5-Bot.cmd' + "`n" }))
+    $sum = [Text.Encoding]::ASCII.GetBytes($(if ($Checksum.Length -gt 0) { $Checksum } else { $hash + '  ' + $PackageFile + "`n" }))
     [IO.File]::WriteAllBytes((Join-Path $Folder 'package.bin'), $Package)
     [IO.File]::WriteAllBytes((Join-Path $Folder 'sum.bin'), $sum)
     $digestValue = switch -CaseSensitive ($Digest) { 'auto' { 'sha256:' + $hash } 'none' { $null } default { $Digest } }
     $assets = [Collections.Generic.List[object]]::new()
     $assets.Add([ordered]@{ id = 11; name = $PackageName; size = $(if ($PackageSize -ge 0) { $PackageSize } else { $Package.Length }); state = $PackageState; digest = $digestValue })
-    if (-not $NoChecksumAsset) { $assets.Add([ordered]@{ id = 12; name = 'DLSS5-Bot.cmd.sha256'; size = $(if ($ChecksumSize -ge 0) { $ChecksumSize } else { $sum.Length }); state = $ChecksumState; digest = $null }) }
+    if (-not $NoChecksumAsset) { $assets.Add([ordered]@{ id = 12; name = ($PackageFile + '.sha256'); size = $(if ($ChecksumSize -ge 0) { $ChecksumSize } else { $sum.Length }); state = $ChecksumState; digest = $null }) }
     $assets.Add([ordered]@{ id = 13; name = 'notes.txt'; size = 1; state = 'uploaded'; digest = $null })
     foreach ($extra in $ExtraAssets) { $assets.Add($extra) }
     $latest = [ordered]@{ tag_name = $Tag; draft = $Draft; prerelease = $Prerelease; assets = $assets.ToArray() }
     [IO.File]::WriteAllText((Join-Path $Folder 'latest.json'), ($latest | ConvertTo-Json -Depth 5 -Compress), [Text.UTF8Encoding]::new($false))
     $target = if ($PackageLocation.Length -gt 0) { $PackageLocation } else { $script:ReleaseAssetHost + 'package' }
     $responses = [ordered]@{}
-    $responses[$script:ReleaseApi + '/releases/latest'] = @{ status = 200; body = 'latest.json' }
-    $responses[$script:ReleaseApi + '/releases/assets/11'] = @{ status = 302; location = $target }
-    $responses[$script:ReleaseApi + '/releases/assets/12'] = @{ status = 302; location = ($script:ReleaseAssetHost + 'sum') }
+    $responses[$Api + '/releases/latest'] = @{ status = 200; body = 'latest.json' }
+    $responses[$Api + '/releases/assets/11'] = @{ status = 302; location = $target }
+    $responses[$Api + '/releases/assets/12'] = @{ status = 302; location = ($script:ReleaseAssetHost + 'sum') }
     $responses[$target] = @{ status = 200; body = 'package.bin' }
     $responses[$script:ReleaseAssetHost + 'sum'] = @{ status = 200; body = 'sum.bin' }
+    $engine = try { Get-PluriBotBootstrapIdentity -Bytes $Package } catch { $null }
+    if ($null -ne $engine -and $null -ne $engine.PSObject.Properties['EngineVendor'] -and -not $NoVendorRelease) {
+        $form = ConvertTo-PluriBotEngineFormBytes $Package
+        $engineHash = if ($VendorEngineSha256.Length -gt 0) { $VendorEngineSha256 } else { $engine.EngineSha256 }
+        $engineSum = [Text.Encoding]::ASCII.GetBytes($engineHash + '  engine.cmd' + "`n")
+        [IO.File]::WriteAllBytes((Join-Path $Folder 'engine.bin'), $form)
+        [IO.File]::WriteAllBytes((Join-Path $Folder 'engine-sum.bin'), $engineSum)
+        $engineDigest = switch -CaseSensitive ($VendorDigest) { 'auto' { 'sha256:' + $engineHash } 'none' { $null } default { $VendorDigest } }
+        $engineAssets = @([ordered]@{ id = 21; name = 'engine.cmd'; size = $form.Length; state = 'uploaded'; digest = $engineDigest }, [ordered]@{ id = 22; name = 'engine.cmd.sha256'; size = $engineSum.Length; state = 'uploaded'; digest = $null })
+        [IO.File]::WriteAllText((Join-Path $Folder 'engine-release.json'), ([ordered]@{ tag_name = 'v' + $engine.Version; draft = $false; prerelease = $false; assets = $engineAssets } | ConvertTo-Json -Depth 5 -Compress), [Text.UTF8Encoding]::new($false))
+        $vendorApi = 'https://api.github.com/repos/' + $engine.EngineVendor
+        $responses[$vendorApi + '/releases/tags/v' + $engine.Version] = @{ status = 200; body = 'engine-release.json' }
+        $responses[$vendorApi + '/releases/assets/21'] = @{ status = 302; location = ($script:ReleaseAssetHost + 'engine') }
+        $responses[$vendorApi + '/releases/assets/22'] = @{ status = 302; location = ($script:ReleaseAssetHost + 'engine-sum') }
+        $responses[$script:ReleaseAssetHost + 'engine'] = @{ status = 200; body = 'engine.bin' }
+        $responses[$script:ReleaseAssetHost + 'engine-sum'] = @{ status = 200; body = 'engine-sum.bin' }
+    }
     foreach ($url in $Index.Keys) { $responses[$url] = $Index[$url] }
     [IO.File]::WriteAllText((Join-Path $Folder 'index.json'), ($responses | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 }
@@ -1186,6 +1319,8 @@ try {
     . $script:Library.Path -SelfPath $script:Library.SelfPath
     # Normal launcher mode initializes this before any agent launch; strict mode rejects reading it unset.
     $script:PluriBotChannel = $null
+    # The engine sets this at the start of a launch, and until then it is null there as well.
+    $script:PluriBotExecutingEngineSha256 = $null
     $script:CandidateBytes = [IO.File]::ReadAllBytes($UpdaterPath)
     $script:CandidateIdentity = Get-PluriBotBootstrapIdentity -Bytes $script:CandidateBytes -Strict
     # The file name the candidate's mission declares, the only name it runs normally under.

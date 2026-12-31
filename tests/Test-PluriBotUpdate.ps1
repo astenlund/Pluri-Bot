@@ -534,7 +534,7 @@ Invoke-PluriBotCase 'package a skipped update refuses with the full admission re
     New-Item -ItemType Directory -Force $store | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $store 'DLSS5-Bot.cmd'), $laterBytes)
     $laterIdentity = Get-PluriBotBootstrapIdentity -Bytes $laterBytes
-    Write-PluriBotMachineTrustFixture -MachineDirectory $store -Whole @{ $script:LaterVersion = $laterIdentity.Sha256 } -Engine @{ $script:LaterVersion = $laterIdentity.EngineSha256 }
+    Write-PluriBotMachineTrustFixture -MachineDirectory $store -Whole @{ $script:LaterVersion = $laterIdentity.Sha256 } -Engine @{ $script:LaterVersion = $laterIdentity.EngineSha256 } -Published $laterIdentity
     $message = Invoke-PluriBotWithLocalAppData -Path $localAppData -Action {
         $local = Read-PluriBotInstalledBootstrap -Path $packagePath -GamePath
         try { $null = Invoke-PluriBotStartupReconciliation -Path $packagePath -Executing $local; return '' }
@@ -700,7 +700,7 @@ Invoke-PluriBotCase 'package own release is set at the first content write and c
         $edited = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -State (New-PluriBotStateLines -MissionEdited $true -OwnRelease '1-7'))
         Assert-PluriBotEqual (Get-PluriBotMissionEditState $edited).OwnRelease '1-7' 'A later write did not keep the own release.'
         $plain = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes (New-PluriBotPlainPackageBytes) -State (New-PluriBotStateLines -MissionEdited $true -OwnRelease 'none'))
-        Assert-PluriBotEqual (Get-PluriBotMissionEditState $plain -NewMissionId 'dlss5').OwnRelease 'none' 'A write that made another mission a DLSS one kept another value.'
+        Assert-PluriBotEqual (Get-PluriBotMissionEditState $plain -NewProject $script:CandidateIdentity.Project).OwnRelease 'none' 'A write that made another mission a DLSS one kept another value.'
         Assert-PluriBotEqual (Get-PluriBotMissionEditState $plain).OwnRelease 'none' 'A write that kept another mission changed its record.'
         # An update that keeps an edited mission makes a recorded release it applied the copy's own; an applied candidate without a release
         # record, as adoption applies, leaves the copy's own release as it was; a whole-file update drops the record.

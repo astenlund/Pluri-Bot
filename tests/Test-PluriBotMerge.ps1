@@ -54,22 +54,6 @@ function Copy-PluriBotMissionFileSet {
     foreach ($name in $Files.Keys) { if ($name -cnotin $Skip) { [IO.File]::WriteAllBytes((Join-Path $Folder $name), [byte[]]$Files[$name]) } }
 }
 
-function Get-PluriBotMergeInputFolders {
-    param([Parameter(Mandatory=$true)][string]$Scratch)
-
-    # Each input folder's files by name, with their bytes.
-    $folders = [ordered]@{}
-    foreach ($name in @('edited', 'release', 'ancestor')) {
-        $folder = Join-Path $Scratch $name
-        if (-not (Test-Path -LiteralPath $folder)) { continue }
-        $files = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File | Sort-Object Name)) { $files[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) }
-        $folders[$name] = $files
-    }
-
-    return $folders
-}
-
 function Test-PluriBotMergeInputFolder {
     param([Parameter(Mandatory=$true)][Collections.IDictionary]$Folder, [Parameter(Mandatory=$true)][Collections.IDictionary]$Mission)
 
@@ -79,57 +63,6 @@ function Test-PluriBotMergeInputFolder {
     foreach ($name in $expected) { if (-not (Test-PluriBotByteEquality -Left ([byte[]]$Folder[$name]) -Right ([byte[]]$Mission[$name]))) { return $false } }
 
     return $true
-}
-
-function Invoke-PluriBotMergeWithAgent {
-    param([Parameter(Mandatory=$true)][string]$PackagePath, [scriptblock]$Write = $null, [object[]]$Keys = @(), [ValidateSet('normal', 'unproven', 'not-started')][string]$Agent = 'normal', [ValidateSet('claude', 'codex')][string]$Kind = 'claude', [string]$Preflight = '', [string]$SelectFailure = '')
-
-    # Replaces the host, its preflight and its process: the fake agent records what it was given, runs the writer on the scratch folder and exits.
-    $hostKind = $Kind
-    $preflightRefusal = $Preflight
-    $selectFailure = $SelectFailure
-    function Select-PluriBotAgent {
-        if ($selectFailure.Length -gt 0) { throw [IO.FileNotFoundException]::new($selectFailure) }
-
-        return [pscustomobject]@{ Kind = $hostKind; Command = ('C:\fake-host\' + $hostKind + '.exe'); Model = ''; Effort = 'high' }
-    }
-    function Get-PluriBotLaunchPreflightRefusal { param([string]$Path, [switch]$Target) return $preflightRefusal }
-    $writer = $Write
-    $agentKind = $Agent
-    $script:MergeSeen = $null
-    function Start-PluriBotAgentProcess {
-        param($Info)
-        $scratch = $Info.WorkingDirectory
-        $prompt = @(Get-ChildItem -LiteralPath $scratch -File -Filter 'pluri-bot-agent-prompt-*.md')
-        $script:MergeSeen = [pscustomobject]@{
-            Scratch = $scratch
-            Folders = [string[]]@(Get-ChildItem -LiteralPath $scratch -Directory | ForEach-Object { $_.Name } | Sort-Object)
-            Edited = [string[]]@(Get-ChildItem -LiteralPath (Join-Path $scratch 'edited') -File | ForEach-Object { $_.Name })
-            EditedCleanup = [IO.File]::ReadAllBytes((Join-Path $scratch 'edited\INSTRUCTIONS.cleanup-boundary.md'))
-            Inputs = (Get-PluriBotMergeInputFolders $scratch)
-            Prompt = $(if ($prompt.Count -eq 1) { [IO.File]::ReadAllText($prompt[0].FullName) } else { '' })
-            Arguments = [string[]]@($Info.ArgumentList)
-            Refusal = (Get-PluriBotGuardRefusal (Get-PluriBotGuardToken $PackagePath))
-        }
-        if ($agentKind -ceq 'not-started') { throw [ComponentModel.Win32Exception]::new(2) }
-        if ($agentKind -ceq 'unproven') { throw [InvalidOperationException]::new('Injected ambiguous launch.') }
-        if ($null -ne $writer) { & $writer $scratch }
-        $start = [Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /c exit 0')
-        $start.UseShellExecute = $false
-        $start.CreateNoWindow = $true
-
-        return [Diagnostics.Process]::Start($start)
-    }
-    $script:PluriBotConsole = New-PluriBotSubstitutedConsole $Keys
-    # A menu launch has never set the update channel, which StrictMode makes an error to read.
-    Remove-Variable -Name PluriBotChannel -Scope Script -ErrorAction SilentlyContinue
-    $identity = $script:PluriBotExecutingIdentity
-    $message = ''
-    try { Invoke-PluriBotMissionMerge -Path $PackagePath -ExpectMission $identity.MissionSha256 -Offered (Get-PluriBotUpdateOffer $identity.State.Update).Offered }
-    catch [InvalidOperationException] { $message = $_.Exception.Message }
-    finally { if ($null -eq (Get-Variable -Name PluriBotChannel -Scope Script -ErrorAction SilentlyContinue)) { $script:PluriBotChannel = $null } }
-
-    return [pscustomobject]@{ Message = $message; Text = (Get-PluriBotConsoleText); Seen = $script:MergeSeen }
 }
 
 function Test-PluriBotMergeGrant {

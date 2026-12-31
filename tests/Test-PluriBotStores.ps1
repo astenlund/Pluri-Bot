@@ -380,7 +380,7 @@ Invoke-PluriBotCase 'store a release record is written only for a published DLSS
             $edited = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'INSTRUCTIONS.cleanup-boundary.md' = [byte[]](65) }) -State (New-PluriBotStateLines -MissionEdited $true))
             $plain = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPlainPackageBytes)
             $versionless = Get-PluriBotBootstrapIdentity -Bytes (New-PluriBotPackageVariant -Bytes $script:CandidateBytes -Files ([ordered]@{ 'PROJECT.json' = $script:PackageUtf8.GetBytes('{"mission_id":"dlss5","rerun":true}' + $script:PackageNewline) }))
-            foreach ($refused in @($edited, $plain, $versionless)) { Assert-PluriBotThrows { Write-PluriBotReleaseTrust $refused } ([InvalidOperationException]) 'A package that is no published DLSS release recorded a release.' 'Only a published DLSS release records a release.' }
+            foreach ($refused in @($edited, $plain, $versionless)) { Assert-PluriBotThrows { Write-PluriBotReleaseTrust $refused } ([InvalidOperationException]) 'A package that is no published DLSS release recorded a release.' 'Only a published release records a release.' }
             Assert-PluriBotEqual ([IO.File]::ReadAllText((Get-PluriBotEngineFilePath))) $engineBefore 'A refused release record write changed the engine file.'
         }
         finally { Exit-PluriBotBootstrapLock $lock }

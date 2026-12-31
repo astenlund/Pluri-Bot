@@ -2,14 +2,6 @@
 
 $script:LineEndingNotice = 'had LF line endings'
 
-function ConvertTo-PluriBotTestLfBytes {
-    param([Parameter(Mandatory=$true)][byte[]]$Bytes)
-
-    # The copy a Git checkout without CRLF conversion, or an editor saving with LF endings, leaves behind.
-    $utf8 = [Text.UTF8Encoding]::new($false, $true)
-
-    return $utf8.GetBytes($utf8.GetString($Bytes).Replace([string][char]13 + [char]10, [string][char]10))
-}
 
 function Get-PluriBotTestOccurrences {
     param([Parameter(Mandatory=$true)][AllowEmptyString()][string]$Text, [Parameter(Mandatory=$true)][string]$Value)
@@ -25,12 +17,13 @@ function Assert-PluriBotNoReplacementLeftovers {
 }
 
 function Assert-PluriBotRefusedAsDamaged {
-    param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][byte[]]$Bytes, [Parameter(Mandatory=$true)][string]$Label)
+    param([Parameter(Mandatory=$true)]$Fixture, [Parameter(Mandatory=$true)][byte[]]$Bytes, [Parameter(Mandatory=$true)][string]$Label, [string]$Remedy = '.bkp or download the published file again.')
 
     [IO.File]::WriteAllBytes($Fixture.Updater, $Bytes)
     $process = Invoke-PluriBotIsolatedLaunch -Fixture $Fixture -Arguments @('check the settings')
     Assert-PluriBotEqual $process.ExitCode 4 "The $Label copy ran: $($process.StandardOutput) $($process.StandardError)"
     Assert-PluriBotTrue ($process.StandardError.Contains('This DLSS5-Bot.cmd is damaged') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The $Label copy was not refused as damaged: $($process.StandardOutput) $($process.StandardError)"
+    Assert-PluriBotTrue $process.StandardError.Contains($Remedy) "The refusal of the $Label copy names another remedy: $($process.StandardError)"
     Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($Fixture.Updater)) -Right $Bytes) "The $Label copy was changed."
 }
 
@@ -77,6 +70,45 @@ Invoke-PluriBotCase 'line endings a relaunched repair child that still runs from
     Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $lf) 'The repair child rewrote the copy.'
 }
 
+Invoke-PluriBotCase 'line endings an LF package that replaced an updated one does not take over its task' {
+    $fixture = New-PluriBotIsolatedLaunchFixture -Name 'line-endings-update-child'
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+    $lf = ConvertTo-PluriBotTestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))
+    [IO.File]::WriteAllBytes($fixture.Updater, $lf)
+    # What an update hands to the package that it starts again. The update wrote CRLF line endings.
+    $process = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @() -Environment @{
+        PLURI_BOT_REEXEC_FROM_ENGINE = 'a' * 64
+        PLURI_BOT_REEXEC_TO_ENGINE = $identity.EngineSha256
+        PLURI_BOT_REEXEC_CHILD = '1'
+        PLURI_BOT_REEXEC_MISSION = $identity.MissionId
+        PLURI_BOT_REEXEC_ARGS = (ConvertTo-PluriBotReexecArguments @('check the settings'))
+    }
+    Assert-PluriBotTrue ($process.ExitCode -eq 4 -and $process.StandardError.Contains('was replaced after its update') -and -not $process.StandardOutput.Contains($script:LineEndingNotice)) "The replaced package took over the task: $($process.StandardOutput) $($process.StandardError)"
+    Assert-PluriBotTrue (Test-PluriBotByteEquality -Left ([IO.File]::ReadAllBytes($fixture.Updater)) -Right $lf) 'The refused package was rewritten.'
+}
+
+Invoke-PluriBotCase 'line endings a package that replaced the repaired one does not take over its task' {
+    $fixture = New-PluriBotIsolatedLaunchFixture -Name 'line-endings-repair-replaced' -StubBody @('copy /b "%LOCALAPPDATA%\Pluri-Bot\prompts\pluri-bot-agent-prompt-*.md" "%PLURI_BOT_TEST_PROMPT_CAPTURE_PATH%" >nul', 'exit /b 0')
+    $null = Set-PluriBotFixtureArmed $fixture
+    $capture = Join-Path $fixture.StubRoot 'prompt.txt'
+    $identity = Get-PluriBotBootstrapIdentity -Bytes ([IO.File]::ReadAllBytes($fixture.Updater))
+    # What a repair hands to the package that it starts again: once for the package that it repaired, and once for another one.
+    foreach ($row in @(@{ Package = Get-PluriBotPackageKey $identity; Refused = $false }, @{ Package = $identity.EngineSha256 + ':' + ('b' * 64); Refused = $true })) {
+        $process = Invoke-PluriBotIsolatedLaunch -Fixture $fixture -Arguments @() -Environment @{
+            PLURI_BOT_REEXEC_REPAIR = '1'
+            PLURI_BOT_REEXEC_PACKAGE = $row.Package
+            PLURI_BOT_REEXEC_ARGS = (ConvertTo-PluriBotReexecArguments @('check the settings'))
+            PLURI_BOT_TEST_PROMPT_CAPTURE_PATH = $capture
+        }
+        $output = "$($process.StandardOutput) $($process.StandardError)"
+        if ($row.Refused) { Assert-PluriBotTrue ($process.ExitCode -eq 4 -and $process.StandardError.Contains('was replaced after its line endings were repaired') -and -not (Test-Path -LiteralPath $capture)) "Another package took over the task: $output" }
+        else {
+            Assert-PluriBotTrue ($process.ExitCode -eq 0 -and (Test-Path -LiteralPath $capture)) "The repaired package did not run its own task: $output"
+            Remove-Item -LiteralPath $capture
+        }
+    }
+}
+
 Invoke-PluriBotCase 'line endings mixed endings, a doubled final newline and a BOM stay damage and leave the copy unchanged' {
     $fixture = New-PluriBotIsolatedLaunchFixture -Name 'line-endings-damaged'
     $lf = ConvertTo-PluriBotTestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))
@@ -89,7 +121,8 @@ Invoke-PluriBotCase 'line endings mixed endings, a doubled final newline and a B
 Invoke-PluriBotCase 'line endings an LF shared AppData copy is never repaired and stays damage' {
     $localAppData = Join-Path (Join-Path $script:ScratchRoot 'line-endings-slot') 'localappdata'
     $fixture = New-PluriBotIsolatedLaunchFixture -Name 'line-endings-slot' -GameDirectory (Join-Path $localAppData 'Pluri-Bot')
-    Assert-PluriBotRefusedAsDamaged -Fixture $fixture -Bytes (ConvertTo-PluriBotTestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))) -Label 'shared LF'
+    # The shared copy never gets a backup, so its refusal names none.
+    Assert-PluriBotRefusedAsDamaged -Fixture $fixture -Bytes (ConvertTo-PluriBotTestLfBytes ([IO.File]::ReadAllBytes($fixture.Updater))) -Label 'shared LF' -Remedy ' Download the published file again.'
 }
 
 Invoke-PluriBotCase 'line endings an LF local engine copy this machine never adopted is refused before the repair writes it' {
